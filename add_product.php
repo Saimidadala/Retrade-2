@@ -157,6 +157,8 @@ include 'includes/header.php';
                                        value="<?php echo htmlspecialchars($_POST['price'] ?? ''); ?>" 
                                        placeholder="0.00" step="0.01" min="1" max="1000000" required>
                                 <div class="invalid-feedback">Please provide a valid price.</div>
+                                <div class="form-text">Include a fair, all-inclusive price. You can adjust later if needed.</div>
+                                <div id="pricePreview" class="small text-muted mt-1"></div>
                             </div>
                             
                             <div class="col-md-6 mb-3">

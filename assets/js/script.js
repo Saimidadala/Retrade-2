@@ -148,6 +148,129 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    // Price inputs: clamp to cap and ensure Min ≤ Max on blur
+    (function(){
+      const minInput = document.getElementById('min_price');
+      const maxInput = document.getElementById('max_price');
+      if (!minInput || !maxInput) return;
+      const cap = parseInt(maxInput.getAttribute('max')||'100000',10) || 100000;
+      const clamp = v => Math.max(0, Math.min(cap, isNaN(v)?0:v));
+      const fixOrder = ()=>{
+        let a = clamp(parseInt(minInput.value||'0',10));
+        let b = clamp(parseInt(maxInput.value||'0',10));
+        if (a > b) { const t = a; a = b; b = t; }
+        minInput.value = String(a);
+        maxInput.value = String(b);
+      };
+      minInput.addEventListener('blur', fixOrder);
+      maxInput.addEventListener('blur', fixOrder);
+    })();
+
+    // Category checkbox dropdown: search, sync with hidden select, label summary, and active badges
+    (function(){
+      const hiddenSelect = document.getElementById('category');
+      const list = document.getElementById('categoryList');
+      const search = document.getElementById('categorySearchBox');
+      const label = document.getElementById('categoryDropdownLabel');
+      const clearBtn = document.getElementById('catClearBtn');
+      const badgesWrap = document.getElementById('activeFilterBadges');
+      if (!hiddenSelect || !list || !label) return;
+
+      function selectedItems(){
+        const arr = [];
+        list.querySelectorAll('.category-check:checked').forEach(ch => {
+          const name = ch.value;
+          const iconEl = ch.parentElement.querySelector('i.fas, i.far, i.fa');
+          // try to find the fa-* class
+          let iconCls = 'fa-tag';
+          if (iconEl) {
+            const cls = Array.from(iconEl.classList).find(c => c.startsWith('fa-') && c !== 'fas' && c !== 'far' && c !== 'fa');
+            if (cls) iconCls = cls;
+          }
+          arr.push({ name, icon: iconCls });
+        });
+        return arr;
+      }
+
+      function renderBadges(){
+        if (!badgesWrap) return;
+        const items = selectedItems();
+        if (items.length === 0) { badgesWrap.innerHTML = ''; return; }
+        badgesWrap.innerHTML = items.map(it => `
+          <span class="badge bg-dark-subtle text-light me-1 mb-1 active-filter-badge" data-value="${it.name.replace(/"/g,'&quot;')}">
+            <i class="fas ${it.icon} text-warning"></i>
+            <span class="ms-1">${it.name.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>
+            <button type="button" class="btn-close btn-close-white btn-close-badge ms-2" aria-label="Remove" style="filter: invert(1);"></button>
+          </span>`).join('');
+      }
+
+      function updateHiddenSelect(){
+        const checks = list.querySelectorAll('.category-check');
+        const selected = [];
+        checks.forEach(ch => {
+          const val = ch.value;
+          let opt = hiddenSelect.querySelector(`option[value="${CSS.escape(val)}"]`);
+          if (!opt) {
+            opt = document.createElement('option');
+            opt.value = val; opt.textContent = val;
+            hiddenSelect.appendChild(opt);
+          }
+          opt.selected = ch.checked;
+          if (ch.checked) selected.push(val);
+        });
+        if (selected.length === 0) {
+          label.textContent = 'Choose categories';
+        } else if (selected.length <= 2) {
+          label.textContent = selected.join(', ');
+        } else {
+          label.textContent = `${selected[0]}, ${selected[1]} +${selected.length-2}`;
+        }
+        renderBadges();
+      }
+
+      // Initialize label based on pre-selected options
+      const initialChecks = list.querySelectorAll('.category-check');
+      initialChecks.forEach(ch => {
+        const opt = hiddenSelect.querySelector(`option[value="${CSS.escape(ch.value)}"]`);
+        if (opt) ch.checked = !!opt.selected;
+      });
+      updateHiddenSelect();
+
+      list.addEventListener('change', function(e){
+        if (e.target && e.target.classList.contains('category-check')) updateHiddenSelect();
+      });
+
+      if (search) {
+        search.addEventListener('input', function(){
+          const q = this.value.trim().toLowerCase();
+          list.querySelectorAll('label.dropdown-item').forEach(row => {
+            const name = row.textContent.trim().toLowerCase();
+            row.style.display = name.includes(q) ? '' : 'none';
+          });
+        });
+      }
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function(){
+          list.querySelectorAll('.category-check').forEach(ch => ch.checked = false);
+          updateHiddenSelect();
+        });
+      }
+
+      // Remove via badge close button
+      if (badgesWrap) {
+        badgesWrap.addEventListener('click', function(e){
+          const btn = e.target.closest('.btn-close-badge');
+          if (!btn) return;
+          const badge = btn.closest('.active-filter-badge');
+          if (!badge) return;
+          const val = badge.getAttribute('data-value');
+          const checkbox = list.querySelector(`.category-check[value="${CSS.escape(val)}"]`);
+          if (checkbox) { checkbox.checked = false; updateHiddenSelect(); }
+        });
+      }
+    })();
+
     // Copy link button on product details
     const copyBtn = document.getElementById('copyProductLink');
     if (copyBtn) {
@@ -276,19 +399,32 @@ document.addEventListener('DOMContentLoaded', function() {
           const res = await fetch('api/notifications_fetch.php?limit=20', { credentials: 'same-origin' });
           const data = await res.json();
           if (!res.ok) return;
-          const unread = data.unread || 0;
+          // After filtering chat-type items, recompute unread for badge to avoid mismatch
+          const allItems = Array.isArray(data.items) ? data.items : [];
+          const chatItems = allItems.filter(n => String(n.type||'').toLowerCase() === 'chat');
+          const nonChatItems = allItems.filter(n => String(n.type||'').toLowerCase() !== 'chat');
+          const unread = nonChatItems.filter(n => !n.is_read).length;
           if (unread > 0) {
             badge.style.display = 'inline-block';
             badge.textContent = unread > 9 ? '9+' : String(unread);
           } else {
             badge.style.display = 'none';
           }
-          const items = Array.isArray(data.items) ? data.items : [];
+          // Use filtered non-chat items in the list
+          const items = nonChatItems;
+          // Render list, optionally with an Open Inbox helper button if chat items were hidden
+          const helper = (chatItems.length > 0)
+            ? `<div class="p-2 border-bottom d-flex justify-content-between align-items-center bg-dark-subtle">
+                 <div class="small text-muted">${chatItems.length} chat notification${chatItems.length>1?'s':''} moved to Inbox</div>
+                 <button class="btn btn-sm btn-primary" id="openInboxFromNotifs">Open Inbox</button>
+               </div>`
+            : '';
+
           if (items.length === 0) {
-            list.innerHTML = '<div class="p-3 text-muted small">No notifications</div>';
+            list.innerHTML = helper + '<div class="p-3 text-muted small">No notifications</div>';
             return;
           }
-          list.innerHTML = items.map(n => {
+          list.innerHTML = helper + items.map(n => {
             const cls = n.is_read ? 'text-muted' : 'bg-dark-subtle';
             // For chat notifications, avoid adding a stretched-link anchor to prevent hard navigation
             const linkHTML = (n.link && (String(n.type||'').toLowerCase() !== 'chat')) ? `<a href="${n.link}" class="stretched-link"></a>` : '';
@@ -338,6 +474,20 @@ document.addEventListener('DOMContentLoaded', function() {
       }
 
       list.addEventListener('click', async function(e){
+        // Open Inbox helper button
+        const inboxBtn = e.target.closest('#openInboxFromNotifs');
+        if (inboxBtn) {
+          e.preventDefault();
+          try {
+            const ddTrigger = document.getElementById('messagesDropdown');
+            if (ddTrigger) {
+              const dd = bootstrap.Dropdown.getOrCreateInstance(ddTrigger);
+              dd.show();
+              if (typeof window.refreshMessages === 'function') window.refreshMessages();
+            }
+          } catch(_){ }
+          return;
+        }
         const row = e.target.closest('.notif-item');
         if (!row) return;
         const nid = row.getAttribute('data-nid');
@@ -348,22 +498,19 @@ document.addEventListener('DOMContentLoaded', function() {
           form.append('ids', nid);
           await fetch('api/notifications_mark_read.php', { method: 'POST', body: form, credentials: 'same-origin' });
         } catch(err) {}
-        // If chat-type OR link flagged with openChat, open chat modal directly
+        // If chat-type OR link flagged with openChat, open inbox dropdown instead of chat modal
         if (link) {
           const p = parseChatParams(link);
           if (p) {
             e.preventDefault();
             try {
-              const temp = document.createElement('button');
-              temp.className = 'openChatBtn';
-              temp.setAttribute('data-role', p.role || 'buyer');
-              temp.setAttribute('data-product-id', String(p.pid));
-              if (p.sellerId) temp.setAttribute('data-seller-id', String(p.sellerId));
-              if (p.buyerId) temp.setAttribute('data-buyer-id', String(p.buyerId));
-              document.body.appendChild(temp);
-              temp.click();
-              setTimeout(()=> temp.remove(), 0);
-              return; // handled
+              const ddTrigger = document.getElementById('messagesDropdown');
+              if (ddTrigger) {
+                const dd = bootstrap.Dropdown.getOrCreateInstance(ddTrigger);
+                dd.show();
+                if (typeof window.refreshMessages === 'function') window.refreshMessages();
+                return; // handled
+              }
             } catch(_){}
           }
         }
@@ -444,40 +591,9 @@ document.addEventListener('DOMContentLoaded', function() {
       // Also refresh when the dropdown is opened to ensure latest data is shown
       const ddTrigger = document.getElementById('messagesDropdown');
       if (ddTrigger) {
+        // Just refresh when opening the dropdown; no auto-open of the latest chat
         ddTrigger.addEventListener('show.bs.dropdown', refreshMessages);
-        // Open latest chat when clicking the messages icon
-        ddTrigger.addEventListener('click', async function(e){
-          try {
-            e.preventDefault();
-            e.stopPropagation();
-            const res = await fetch('api/messages_summary.php?limit=1', { credentials: 'same-origin' });
-            const data = await res.json();
-            const first = (Array.isArray(data.items) ? data.items[0] : null);
-            if (!first) { 
-              // fallback: open dropdown if no conversations
-              const dd = bootstrap.Dropdown.getOrCreateInstance(ddTrigger);
-              dd.show();
-              return; 
-            }
-            // If chat modal is present on this page, use in-page modal
-            const chatModalEl = document.getElementById('chatModal');
-            if (chatModalEl) {
-              const temp = document.createElement('button');
-              temp.className = 'openChatBtn';
-              temp.setAttribute('data-role', (first.role||'buyer').toLowerCase());
-              temp.setAttribute('data-product-id', String(first.product_id));
-              temp.setAttribute('data-seller-id', String(first.seller_id));
-              temp.setAttribute('data-buyer-id', String(first.buyer_id));
-              temp.setAttribute('data-product-title', first.product_title || '');
-              document.body.appendChild(temp);
-              temp.click();
-              setTimeout(()=> temp.remove(), 0);
-              return;
-            }
-            // Else, navigate to product page and auto-open chat via URL flag
-            window.location.href = 'product_details.php?id=' + encodeURIComponent(first.product_id) + '&openChat=1';
-          } catch(_) { /* ignore */ }
-        });
+        // Default click should toggle dropdown only
       }
 
       // Toggle unread-only filter
@@ -487,34 +603,17 @@ document.addEventListener('DOMContentLoaded', function() {
         });
       }
 
-      // Open Inbox -> open the latest thread in chat modal
-      const openInboxBtn = document.getElementById('openInboxBtn');
-      if (openInboxBtn) {
-        openInboxBtn.addEventListener('click', async function(e){
-          e.preventDefault();
+      // Improve unread updating: when a message item is clicked, hide dropdown and refresh badge shortly after
+      const messagesListEl = document.getElementById('messagesList');
+      if (messagesListEl) {
+        messagesListEl.addEventListener('click', function(e){
+          const item = e.target.closest('.msg-item');
+          if (!item) return;
           try {
-            const res = await fetch('api/messages_summary.php?limit=1', { credentials: 'same-origin' });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Unable to load inbox');
-            const first = (Array.isArray(data.items) ? data.items[0] : null);
-            if (!first) { alert('No conversations yet.'); return; }
-            // Hide dropdown for better UX
-            try {
-              const dd = bootstrap.Dropdown.getOrCreateInstance(document.getElementById('messagesDropdown'));
-              dd.hide();
-            } catch(_){}
-            // Create a temporary button to leverage existing chat.js delegation
-            const temp = document.createElement('button');
-            temp.className = 'openChatBtn';
-            temp.setAttribute('data-role', (first.role||'buyer').toLowerCase());
-            temp.setAttribute('data-product-id', String(first.product_id));
-            temp.setAttribute('data-seller-id', String(first.seller_id));
-            temp.setAttribute('data-buyer-id', String(first.buyer_id));
-            temp.setAttribute('data-product-title', first.product_title || '');
-            document.body.appendChild(temp);
-            temp.click();
-            setTimeout(()=> temp.remove(), 0);
-          } catch(err){ alert(err.message || 'Failed to open inbox'); }
+            const dd = bootstrap.Dropdown.getOrCreateInstance(document.getElementById('messagesDropdown'));
+            dd.hide();
+          } catch(_){ }
+          setTimeout(()=>{ if (typeof window.refreshMessages === 'function') window.refreshMessages(); }, 1200);
         });
       }
     })();
@@ -595,6 +694,30 @@ document.addEventListener('DOMContentLoaded', function() {
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Earnings</div><div class="fw-bold fs-6">${fmtINR(s.total_earnings||0)}</div></div></div>
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Released</div><div class="fw-bold fs-6">${fmtINR(s.released_earnings||0)}</div></div></div>
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Pending ₹</div><div class="fw-bold fs-6">${fmtINR(s.pending_earnings||0)}</div></div></div>
+              <div class="col-12">
+                <div class="p-3 border rounded d-flex align-items-center justify-content-between profile-stat">
+                  <div class="text-muted small">Seller Rating</div>
+                  <div>
+                    ${(() => {
+                      const ar = Number(s.seller_avg_rating||0);
+                      const count = Number(s.seller_reviews_count||0);
+                      let html = '';
+                      if (count>0) {
+                        const full = Math.floor(ar);
+                        const half = (ar - full) >= 0.5 ? 1 : 0;
+                        const empty = 5 - full - half;
+                        for (let i=0;i<full;i++) html += '<i class="fas fa-star text-warning"></i>';
+                        if (half) html += '<i class="fas fa-star-half-alt text-warning"></i>';
+                        for (let i=0;i<empty;i++) html += '<i class="far fa-star text-warning"></i>';
+                        html += ` <small class="text-muted">(${ar.toFixed(1)} · ${count})</small>`;
+                      } else {
+                        html = '<span class="text-muted">No reviews yet</span>';
+                      }
+                      return html;
+                    })()}
+                  </div>
+                </div>
+              </div>
             </div>`;
         }
 

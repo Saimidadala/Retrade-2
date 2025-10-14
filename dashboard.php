@@ -162,20 +162,23 @@ include 'includes/header.php';
                                         <?php foreach ($purchases as $purchase): ?>
                                             <tr>
                                                 <td>
-                                                    <div class="d-flex align-items-center">
-                                                        <?php if ($purchase['image']): ?>
-                                                            <img src="assets/img/<?php echo htmlspecialchars($purchase['image']); ?>" 
-                                                                 class="rounded me-2" style="width: 40px; height: 40px; object-fit: cover;">
-                                                        <?php else: ?>
-                                                            <div class="bg-light rounded me-2 d-flex align-items-center justify-content-center" 
-                                                                 style="width: 40px; height: 40px;">
-                                                                <i class="fas fa-image text-muted"></i>
+                                                    <a href="product_details.php?id=<?php echo (int)$purchase['product_id']; ?>#reviews" class="text-reset text-decoration-none" title="View product and add review">
+                                                        <div class="d-flex align-items-center">
+                                                            <?php if ($purchase['image']): ?>
+                                                                <img src="assets/img/<?php echo htmlspecialchars($purchase['image']); ?>" 
+                                                                     class="rounded me-2" style="width: 40px; height: 40px; object-fit: cover;">
+                                                            <?php else: ?>
+                                                                <div class="bg-light rounded me-2 d-flex align-items-center justify-content-center" 
+                                                                     style="width: 40px; height: 40px;">
+                                                                    <i class="fas fa-image text-muted"></i>
+                                                                </div>
+                                                            <?php endif; ?>
+                                                            <div>
+                                                                <div class="fw-bold text-truncate" style="max-width:240px"><?php echo htmlspecialchars($purchase['title']); ?></div>
+                                                                <small class="text-muted">Open details to rate & review</small>
                                                             </div>
-                                                        <?php endif; ?>
-                                                        <div>
-                                                            <div class="fw-bold"><?php echo htmlspecialchars($purchase['title']); ?></div>
                                                         </div>
-                                                    </div>
+                                                    </a>
                                                 </td>
                                                 <td><?php echo htmlspecialchars($purchase['seller_name']); ?></td>
                                                 <td><?php echo formatPrice($purchase['amount']); ?></td>

@@ -32,7 +32,9 @@ $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $count = max(1, min(200, (int)($_POST['count'] ?? 50)));
     $status = $_POST['status'] ?? 'approved'; // approved | pending | mixed
-    $useImages = true; // always try to use images if available
+    $ensureAll = isset($_POST['ensure_all_categories']) ? (bool)$_POST['ensure_all_categories'] : true;
+    $allowNoImages = isset($_POST['allow_no_images']) ? (bool)$_POST['allow_no_images'] : true;
+    $useImages = true; // will be overridden if no images and allowNoImages is true
 
     try {
         $pdo->beginTransaction();
@@ -96,19 +98,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        // Enforce that seeding uses real images only
+        // If no images are present, either disable image usage (preferred for this task) or error out
         if (empty($imagePool)) {
-            throw new RuntimeException("No seed images found in assets/img/seed/. Run scripts/fetch_real_images.php?profile=india&categories=electronics,laptop,smartphone&per_cat=12&pages=1&force=1 first.");
+            if ($allowNoImages) {
+                $useImages = false;
+            } else {
+                throw new RuntimeException("No seed images found in assets/img/seed/. Upload seed images or check 'Allow seeding without images'.");
+            }
         }
+
+        // Prepare even distribution across categories when requested
+        $catIndex = 0;
 
         for ($i=0; $i<$count; $i++) {
             $title = $brands[array_rand($brands)] . ' ' . $items[array_rand($items)] . ' ' . $adjs[array_rand($adjs)];
-            // Guess category from title; if none, fall back to random existing
-            $g = $guessCategory($title);
-            if ($g) {
-                $cat = $ensureCategory($pdo, $g);
+            // Choose category
+            if ($ensureAll && !empty($cats)) {
+                // cycle through the known categories to ensure coverage
+                $pick = $cats[$catIndex % count($cats)];
+                $cat = $ensureCategory($pdo, $pick);
+                $catIndex++;
             } else {
-                $cat = $cats[array_rand($cats)];
+                // Guess category from title; if none, fall back to random existing
+                $g = $guessCategory($title);
+                if ($g) {
+                    $cat = $ensureCategory($pdo, $g);
+                } else {
+                    $cat = $cats[array_rand($cats)];
+                }
             }
             $price = rand(900, 95000) + (rand(0,99)/100);
             $desc  = "Pre-owned $title. Fully functional. Minor cosmetic wear consistent with age.";
@@ -186,6 +203,18 @@ include __DIR__ . '/includes/header.php';
                 <option value="pending">Pending</option>
                 <option value="mixed" selected>Mixed</option>
               </select>
+            </div>
+            <div class="col-12">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="ensure_all_categories" name="ensure_all_categories" checked>
+                <label class="form-check-label" for="ensure_all_categories">Ensure even distribution across all categories</label>
+              </div>
+            </div>
+            <div class="col-12">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="allow_no_images" name="allow_no_images" checked>
+                <label class="form-check-label" for="allow_no_images">Allow seeding without images (set images later)</label>
+              </div>
             </div>
             <div class="col-12 small text-muted">
               If you place any sample images in <code>assets/img/seed/</code>, the seeder will copy them into <code>assets/img/</code> and attach them to products.

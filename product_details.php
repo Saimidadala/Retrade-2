@@ -5,6 +5,20 @@ require_once 'payment_config.php';
 $page_title = 'Product Details';
 $product_id = intval($_GET['id'] ?? 0);
 
+// CSRF token
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(16));
+}
+function check_csrf() {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $t = $_POST['csrf_token'] ?? '';
+        if (!$t || !hash_equals($_SESSION['csrf_token'] ?? '', $t)) {
+            http_response_code(400);
+            exit('Invalid CSRF token');
+        }
+    }
+}
+
 if (!$product_id) {
     header('Location: index.php');
     exit();
@@ -41,6 +55,9 @@ $can_buy = isLoggedIn() &&
            $_SESSION['user_id'] != $product['seller_id'] &&
            $product['status'] === 'approved';
 
+// Trusted seller computation
+$seller_trust = getSellerTrust($pdo, (int)$product['seller_id']);
+
 
 // Check if buyer has already purchased this product
 $already_purchased = false;
@@ -48,6 +65,192 @@ if ($can_buy) {
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM transactions WHERE buyer_id = ? AND product_id = ?");
     $stmt->execute([$_SESSION['user_id'], $product_id]);
     $already_purchased = $stmt->fetchColumn() > 0;
+}
+
+// Reviews: compute averages and list
+$avg_rating = 0.0; $reviews_count = 0; $user_has_reviewed = false; $can_review = false; $review_error = '';
+try {
+    $stmt = $pdo->prepare("SELECT ROUND(AVG(rating),1) avg_rating, COUNT(*) cnt FROM reviews WHERE product_id = ? AND status='approved'");
+    $stmt->execute([$product_id]);
+    $row = $stmt->fetch();
+    if ($row) { $avg_rating = (float)($row['avg_rating'] ?: 0); $reviews_count = (int)$row['cnt']; }
+} catch (Throwable $e) { /* ignore */ }
+
+// Determine if current user can write a review (once) 
+if (isLoggedIn() && getUserRole()==='buyer') {
+    try {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM reviews WHERE product_id=? AND user_id=?");
+        $stmt->execute([$product_id, (int)($_SESSION['user_id'] ?? 0)]);
+        $user_has_reviewed = ((int)$stmt->fetchColumn()) > 0;
+    } catch (Throwable $e) { $user_has_reviewed = false; }
+    $can_review = $already_purchased && !$user_has_reviewed;
+}
+
+// Handle review create
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_submit']) && $can_review) {
+    check_csrf();
+    $rating = max(1, min(5, (int)($_POST['rating'] ?? 0)));
+    $text = trim($_POST['review_text'] ?? '');
+    // Handle up to 3 images
+    $savedImages = [];
+    if (!empty($_FILES['review_images']) && is_array($_FILES['review_images']['name'])) {
+        $names = $_FILES['review_images']['name'];
+        $tmps  = $_FILES['review_images']['tmp_name'];
+        $sizes = $_FILES['review_images']['size'];
+        $errs  = $_FILES['review_images']['error'];
+        $count = min(3, count($names));
+        $dir = __DIR__ . '/assets/img/reviews';
+        if (!is_dir($dir)) { @mkdir($dir, 0775, true); }
+        for ($i=0; $i<$count; $i++) {
+            if (($errs[$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+            $size = (int)($sizes[$i] ?? 0);
+            if ($size <= 0 || $size > 2*1024*1024) continue; // 2MB limit
+            $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+            $mime = $finfo ? @finfo_file($finfo, $tmps[$i]) : '';
+            if ($finfo) @finfo_close($finfo);
+            $allowed = ['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
+            if (!isset($allowed[$mime])) continue;
+            $ext = $allowed[$mime];
+            $basename = 'rev_' . $product_id . '_' . (int)$_SESSION['user_id'] . '_' . substr(bin2hex(random_bytes(6)),0,12) . '.' . $ext;
+            $dest = $dir . '/' . $basename;
+            if (@move_uploaded_file($tmps[$i], $dest)) {
+                $savedImages[] = $basename;
+            }
+        }
+    }
+    if ($rating < 1 || $rating > 5) {
+        $review_error = 'Please select a rating between 1 and 5.';
+    } else {
+        try {
+            $imagesCsv = empty($savedImages) ? null : implode(',', $savedImages);
+            $stmt = $pdo->prepare("INSERT INTO reviews (product_id, user_id, rating, review_text, images, status) VALUES (?,?,?,?, ?, 'approved')");
+            $stmt->execute([$product_id, (int)$_SESSION['user_id'], $rating, $text, $imagesCsv]);
+            // Refresh to avoid form resubmission, and scroll to reviews
+            header('Location: product_details.php?id=' . $product_id . '#reviews');
+            exit();
+        } catch (Throwable $e) {
+            $review_error = 'Unable to submit review. You may have already reviewed this product.';
+        }
+    }
+}
+
+// Handle review edit/delete within 24h of creation
+$user_review = null; $can_edit_delete = false;
+if (isLoggedIn() && getUserRole()==='buyer') {
+    try {
+        $sr = $pdo->prepare("SELECT * FROM reviews WHERE product_id=? AND user_id=? ORDER BY created_at DESC LIMIT 1");
+        $sr->execute([$product_id, (int)($_SESSION['user_id'] ?? 0)]);
+        $user_review = $sr->fetch();
+        if ($user_review) {
+            $can_edit_delete = (time() - strtotime($user_review['created_at'])) <= 24*3600;
+        }
+    } catch (Throwable $e) { /* ignore */ }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_update']) && $user_review && $can_edit_delete) {
+    check_csrf();
+    $rating = max(1, min(5, (int)($_POST['rating'] ?? 0)));
+    $text = trim($_POST['review_text'] ?? '');
+    try {
+        $up = $pdo->prepare("UPDATE reviews SET rating=?, review_text=?, status='approved', updated_at=NOW() WHERE id=? AND user_id=?");
+        $up->execute([$rating, $text, (int)$user_review['id'], (int)$_SESSION['user_id']]);
+        header('Location: product_details.php?id=' . $product_id . '#reviews');
+        exit();
+    } catch (Throwable $e) { $review_error = 'Failed to update review.'; }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_delete']) && $user_review && $can_edit_delete) {
+    check_csrf();
+    try {
+        $dl = $pdo->prepare("DELETE FROM reviews WHERE id=? AND user_id=?");
+        $dl->execute([(int)$user_review['id'], (int)$_SESSION['user_id']]);
+        header('Location: product_details.php?id=' . $product_id . '&msg=review_deleted#reviews');
+        exit();
+    } catch (Throwable $e) { $review_error = 'Failed to delete review.'; }
+}
+
+// Helpful vote
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_vote']) && isLoggedIn()) {
+    check_csrf();
+    $rid = (int)($_POST['review_id'] ?? 0);
+    if ($rid>0) {
+        try {
+            $ins = $pdo->prepare("INSERT INTO review_votes (review_id, user_id, helpful) VALUES (?, ?, 1) ON DUPLICATE KEY UPDATE helpful=VALUES(helpful)");
+            $ins->execute([$rid, (int)$_SESSION['user_id']]);
+            header('Location: product_details.php?id=' . $product_id . '#reviews');
+            exit();
+        } catch (Throwable $e) { /* ignore */ }
+    }
+}
+
+// Report abuse
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_report']) && isLoggedIn()) {
+    check_csrf();
+    $rid = (int)($_POST['review_id'] ?? 0);
+    $reason = substr(trim($_POST['reason'] ?? ''), 0, 255);
+    if ($rid>0) {
+        try {
+            $ins = $pdo->prepare("INSERT INTO review_reports (review_id, reporter_id, reason) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE reason=VALUES(reason)");
+            $ins->execute([$rid, (int)$_SESSION['user_id'], $reason]);
+            header('Location: product_details.php?id=' . $product_id . '&msg=report_received#reviews');
+            exit();
+        } catch (Throwable $e) { /* ignore */ }
+    }
+}
+
+// Complaint submission (buyer -> seller)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['complaint_submit']) && isLoggedIn() && getUserRole()==='buyer') {
+    check_csrf();
+    $buyer_id = (int)($_SESSION['user_id'] ?? 0);
+    $seller_id = (int)$product['seller_id'];
+    if ($buyer_id && $seller_id && $buyer_id !== $seller_id) {
+        $subject = trim(substr($_POST['complaint_subject'] ?? '', 0, 150));
+        $description = trim($_POST['complaint_description'] ?? '');
+        $priority = $_POST['complaint_priority'] ?? 'medium';
+        if (!in_array($priority, ['low','medium','high'], true)) { $priority = 'medium'; }
+
+        $attachRelPath = null;
+        // Optional single attachment (image/pdf up to 5MB)
+        if (!empty($_FILES['complaint_attachment']) && ($_FILES['complaint_attachment']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+            $size = (int)($_FILES['complaint_attachment']['size'] ?? 0);
+            $tmp = $_FILES['complaint_attachment']['tmp_name'] ?? '';
+            if ($size > 0 && $size <= 5*1024*1024 && $tmp) {
+                $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+                $mime = $finfo ? @finfo_file($finfo, $tmp) : '';
+                if ($finfo) @finfo_close($finfo);
+                $allowed = [
+                    'image/jpeg' => 'jpg',
+                    'image/png' => 'png',
+                    'image/webp' => 'webp',
+                    'application/pdf' => 'pdf'
+                ];
+                if (isset($allowed[$mime])) {
+                    $ext = $allowed[$mime];
+                    $dir = __DIR__ . '/assets/complaints';
+                    if (!is_dir($dir)) { @mkdir($dir, 0775, true); }
+                    $fname = 'cmp_' . $product_id . '_' . $buyer_id . '_' . substr(bin2hex(random_bytes(6)),0,12) . '.' . $ext;
+                    $dest = $dir . '/' . $fname;
+                    if (@move_uploaded_file($tmp, $dest)) {
+                        $attachRelPath = 'assets/complaints/' . $fname;
+                    }
+                }
+            }
+        }
+
+        if ($subject !== '' && $description !== '') {
+            try {
+                $stmt = $pdo->prepare("INSERT INTO complaints (buyer_id, seller_id, product_id, transaction_id, subject, description, attachment_path, status, priority) VALUES (?,?,?,?,?,?,?, 'open', ?)");
+                $stmt->execute([$buyer_id, $seller_id, (int)$product_id, null, $subject, $description, $attachRelPath, $priority]);
+                header('Location: product_details.php?id=' . $product_id . '&msg=complaint_submitted#complaint');
+                exit();
+            } catch (Throwable $e) {
+                // Swallow error but continue render with message
+                $_GET['error'] = 'Unable to submit complaint right now.';
+            }
+        } else {
+            $_GET['error'] = 'Please provide a subject and description for the complaint.';
+        }
+    }
 }
 
 include 'includes/header.php';
@@ -110,6 +313,15 @@ include 'includes/header.php';
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <div>
                             <h2 class="me-2 mb-1"><?php echo htmlspecialchars($product['title']); ?></h2>
+                            <div class="d-flex align-items-center gap-2 mb-1" aria-label="Average rating" title="Average rating">
+                              <?php 
+                                $full = (int)floor($avg_rating); $half = ($avg_rating - $full) >= 0.5 ? 1 : 0; $empty = 5 - $full - $half;
+                                for ($i=0;$i<$full;$i++) echo '<i class="fas fa-star text-warning"></i>';
+                                if ($half) echo '<i class="fas fa-star-half-alt text-warning"></i>';
+                                for ($i=0;$i<$empty;$i++) echo '<i class="far fa-star text-warning"></i>';
+                              ?>
+                              <small class="text-muted">(<?php echo number_format($avg_rating,1); ?> · <?php echo (int)$reviews_count; ?>)</small>
+                            </div>
                             <div class="small text-muted"><i class="fas fa-calendar"></i> Listed on <?php echo date('F j, Y', strtotime($product['created_at'])); ?></div>
                         </div>
                         <div class="text-end">
@@ -121,6 +333,54 @@ include 'includes/header.php';
                             </div>
                         </div>
                     </div>
+
+    <?php if (isLoggedIn() && getUserRole()==='buyer' && (int)($_SESSION['user_id'] ?? 0) !== (int)$product['seller_id']): ?>
+    <!-- Complaint Modal -->
+    <div class="modal fade" id="complaintModal" tabindex="-1" aria-labelledby="complaintModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="complaintModalLabel"><i class="fas fa-flag text-danger"></i> Report a Problem</h5>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <form method="POST" enctype="multipart/form-data">
+            <div class="modal-body">
+              <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+              <div class="mb-3">
+                <label class="form-label">Subject</label>
+                <input type="text" class="form-control" name="complaint_subject" maxlength="150" placeholder="Short summary (e.g., Seller not responding)" required aria-describedby="cmpSubjectHelp">
+                <div id="cmpSubjectHelp" class="form-text">Be concise and specific. You can add details below.</div>
+              </div>
+              <div class="mb-3">
+                <label class="form-label">Describe the issue</label>
+                <textarea class="form-control" name="complaint_description" rows="4" placeholder="Provide details, timelines, order IDs, and any relevant info." required aria-describedby="cmpDescHelp"></textarea>
+                <div id="cmpDescHelp" class="form-text">Keep it factual and polite. This helps us resolve faster.</div>
+              </div>
+              <div class="row g-2">
+                <div class="col-md-6">
+                  <label class="form-label">Priority</label>
+                  <select class="form-select" name="complaint_priority">
+                    <option value="low">Low</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div class="col-md-6">
+                  <label class="form-label">Attachment (optional)</label>
+                  <input type="file" class="form-control" name="complaint_attachment" accept="image/jpeg,image/png,image/webp,application/pdf">
+                  <div class="form-text">JPG/PNG/WebP/PDF up to 5MB. Attach screenshots, receipts, or evidence.</div>
+                </div>
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" aria-label="Cancel complaint">Cancel</button>
+              <button type="submit" name="complaint_submit" class="btn btn-danger"><i class="fas fa-paper-plane"></i> Submit Complaint</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    <?php endif; ?>
 
                     <div class="card mb-3">
                         <div class="card-body">
@@ -188,7 +448,14 @@ include 'includes/header.php';
                                 <div class="d-flex align-items-center">
                                     <i class="fas fa-user-circle fa-2x text-primary me-3"></i>
                                     <div>
-                                        <div class="fw-bold"><?php echo htmlspecialchars($product['seller_name']); ?></div>
+                                        <div class="fw-bold d-flex align-items-center gap-2">
+                                            <span><?php echo htmlspecialchars($product['seller_name']); ?></span>
+                                            <?php if (!empty($seller_trust['trusted'])): ?>
+                                              <span class="badge bg-success" title="Trusted Seller · Score: <?php echo (float)($seller_trust['score'] ?? 0); ?>">
+                                                <i class="fas fa-shield-alt"></i> Trusted
+                                              </span>
+                                            <?php endif; ?>
+                                        </div>
                                         <small class="text-muted d-block"><i class="fas fa-envelope"></i> <?php echo htmlspecialchars($product['seller_email']); ?></small>
                                         <?php if ($product['seller_phone']): ?>
                                             <small class="text-muted d-block"><i class="fas fa-phone"></i> <?php echo htmlspecialchars($product['seller_phone']); ?></small>
@@ -242,6 +509,18 @@ include 'includes/header.php';
                             </div>
                         </div>
                     </div>
+
+                    <?php if (isLoggedIn() && getUserRole()==='buyer' && (int)($_SESSION['user_id'] ?? 0) !== (int)$product['seller_id']): ?>
+                    <div class="card mt-3">
+                        <div class="card-body d-flex justify-content-between align-items-center">
+                            <div>
+                                <div class="fw-semibold">Having an issue with this seller?</div>
+                                <div class="text-muted small">Tell us what went wrong. We'll notify the admin.</div>
+                            </div>
+                            <button class="btn btn-outline-danger" data-bs-toggle="modal" data-bs-target="#complaintModal"><i class="fas fa-flag"></i> Report a Problem</button>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
                 <!-- Sticky bottom action bar (mobile-first) -->
                 <div class="sticky-buybar d-md-none mt-3">
@@ -269,7 +548,7 @@ include 'includes/header.php';
         </div>
     </div>
     
-    <div class="row mt-4">
+    <div class="row mt-4" id="complaint">
         <div class="col-12">
             <div class="text-center">
                 <a href="index.php" class="btn btn-outline-primary">
@@ -283,7 +562,216 @@ include 'includes/header.php';
             </div>
         </div>
     </div>
+
+    <?php if (isset($_GET['msg']) && $_GET['msg']==='complaint_submitted'): ?>
+        <div class="row mt-3"><div class="col-12"><div class="alert alert-success"><i class="fas fa-check-circle"></i> Your complaint has been submitted. Our admin team will review it shortly.</div></div></div>
+    <?php endif; ?>
+    <?php if (isset($_GET['error'])): ?>
+        <div class="row mt-3"><div class="col-12"><div class="alert alert-danger"><i class="fas fa-exclamation-triangle"></i> <?php echo htmlspecialchars($_GET['error']); ?></div></div></div>
+    <?php endif; ?>
     
+    <!-- Reviews -->
+    <div class="row mt-4" id="reviews">
+      <div class="col-12">
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="mb-0"><i class="fas fa-star text-warning me-2"></i>Ratings & Reviews</h5>
+              <div class="text-muted small"><?php echo number_format($avg_rating,1); ?> average · <?php echo (int)$reviews_count; ?> reviews</div>
+            </div>
+            <?php if ($can_review): ?>
+              <form method="POST" class="mb-4" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                <?php if (!empty($review_error)): ?><div class="alert alert-danger"><?php echo htmlspecialchars($review_error); ?></div><?php endif; ?>
+                <div class="row g-2 align-items-center">
+                  <div class="col-md-3">
+                    <label for="rating" class="form-label">Your Rating</label>
+                    <select id="rating" name="rating" class="form-select" required>
+                      <option value="">Select…</option>
+                      <?php for($r=5;$r>=1;$r--): ?>
+                        <option value="<?php echo $r; ?>"><?php echo $r; ?> star<?php echo $r>1?'s':''; ?></option>
+                      <?php endfor; ?>
+                    </select>
+                  </div>
+                  <div class="col-md-9">
+                    <label for="review_text" class="form-label">Your Review <span class="text-muted small">(optional)</span></label>
+                    <textarea id="review_text" name="review_text" class="form-control" rows="3" maxlength="2000" placeholder="Share details about quality, condition, delivery, etc."></textarea>
+                    <div class="mt-2">
+                      <label class="form-label" for="review_images">Add photos (up to 3, JPG/PNG/WebP, max 2MB each)</label>
+                      <input type="file" id="review_images" name="review_images[]" class="form-control" accept="image/jpeg,image/png,image/webp" multiple>
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-3">
+                  <button type="submit" name="review_submit" class="btn btn-primary"><i class="fas fa-paper-plane"></i> Submit Review</button>
+                </div>
+              </form>
+            <?php elseif ($user_review): ?>
+              <div class="mb-3">
+                <div class="alert alert-info mb-2">
+                  <?php if ($can_edit_delete): ?>
+                    You can edit or delete your review within 24 hours. Changes will go to moderation.
+                  <?php else: ?>
+                    Your review was submitted. Edits are no longer allowed.
+                  <?php endif; ?>
+                </div>
+                <?php if ($can_edit_delete): ?>
+                <form method="POST" class="mb-3">
+                  <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                  <div class="row g-2 align-items-center">
+                    <div class="col-md-3">
+                      <label for="rating_edit" class="form-label">Update Rating</label>
+                      <select id="rating_edit" name="rating" class="form-select" required>
+                        <?php for($r=5;$r>=1;$r--): ?>
+                          <option value="<?php echo $r; ?>" <?php echo (int)$user_review['rating']===$r?'selected':''; ?>><?php echo $r; ?> star<?php echo $r>1?'s':''; ?></option>
+                        <?php endfor; ?>
+                      </select>
+                    </div>
+                    <div class="col-md-9">
+                      <label for="review_text_edit" class="form-label">Update Review</label>
+                      <textarea id="review_text_edit" name="review_text" class="form-control" rows="3" maxlength="2000"><?php echo htmlspecialchars($user_review['review_text'] ?? ''); ?></textarea>
+                    </div>
+                  </div>
+                  <div class="mt-2 d-flex gap-2">
+                    <button type="submit" name="review_update" class="btn btn-warning"><i class="fas fa-edit"></i> Update</button>
+                    <button type="submit" name="review_delete" class="btn btn-outline-danger" onclick="return confirm('Delete your review?');"><i class="fas fa-trash"></i> Delete</button>
+                  </div>
+                </form>
+                <?php endif; ?>
+              </div>
+            <?php elseif (isLoggedIn() && getUserRole()==='buyer' && $user_has_reviewed): ?>
+              <div class="alert alert-info">You already reviewed this product. Thank you!</div>
+            <?php elseif (isLoggedIn() && getUserRole()==='buyer' && !$already_purchased): ?>
+              <div class="alert alert-warning">Buy the product to leave a review.</div>
+            <?php endif; ?>
+
+            <?php
+              // Pagination for reviews
+              $rpage = max(1, (int)($_GET['rpage'] ?? 1));
+              $rpp = 5; $rOffset = ($rpage-1)*$rpp;
+              $totalReviews = (int)$reviews_count;
+              $rTotalPages = max(1, (int)ceil($totalReviews / $rpp));
+              $rev = [];
+              try {
+                $rs = $pdo->prepare("SELECT r.*, u.name,
+                    (SELECT COUNT(*) FROM review_votes v WHERE v.review_id=r.id AND v.helpful=1) AS helpful_count,
+                    (SELECT COUNT(*) FROM review_reports rp WHERE rp.review_id=r.id AND rp.status='pending') AS report_count
+                  FROM reviews r 
+                  JOIN users u ON r.user_id=u.id 
+                  WHERE r.product_id=? AND r.status='approved' 
+                  ORDER BY r.created_at DESC LIMIT ? OFFSET ?");
+                $rs->bindValue(1, $product_id, PDO::PARAM_INT);
+                $rs->bindValue(2, $rpp, PDO::PARAM_INT);
+                $rs->bindValue(3, $rOffset, PDO::PARAM_INT);
+                $rs->execute();
+                $rev = $rs->fetchAll();
+              } catch (Throwable $e) { $rev = []; }
+            ?>
+            <?php if ($user_review && strtolower($user_review['status']) !== 'approved'): ?>
+              <div class="list-group mb-3">
+                <div class="list-group-item border-0 mb-2 rounded bg-dark-subtle">
+                  <div class="d-flex align-items-center justify-content-between">
+                    <div class="fw-semibold">Your review <span class="badge bg-warning text-dark">Pending moderation</span></div>
+                    <div class="text-nowrap">
+                      <?php $fr=(int)$user_review['rating']; for($i=0;$i<5;$i++){ echo $i<$fr?'<i class=\"fas fa-star text-warning\"></i>':'<i class=\"far fa-star text-warning\"></i>'; } ?>
+                    </div>
+                  </div>
+                  <?php if (!empty($user_review['review_text'])): ?>
+                    <div class="mt-1 text-muted"><?php echo nl2br(htmlspecialchars($user_review['review_text'])); ?></div>
+                  <?php endif; ?>
+                  <?php 
+                    $uimgs = [];
+                    if (!empty($user_review['images'])) { $uimgs = array_values(array_filter(array_map('trim', explode(',', $user_review['images'])))); }
+                  ?>
+                  <?php if (!empty($uimgs)): ?>
+                    <div class="mt-2 d-flex flex-wrap gap-2">
+                      <?php foreach ($uimgs as $im): $src = 'assets/img/reviews/' . $im; if (!file_exists(__DIR__ . '/' . $src)) continue; ?>
+                        <a href="<?php echo htmlspecialchars($src); ?>" target="_blank" rel="noopener">
+                          <img src="<?php echo htmlspecialchars($src); ?>" alt="review image" style="width:80px;height:80px;object-fit:cover;border-radius:6px;border:1px solid var(--og-border)">
+                        </a>
+                      <?php endforeach; ?>
+                    </div>
+                  <?php endif; ?>
+                  <div class="small text-muted mt-1"><?php echo date('M j, Y g:i a', strtotime($user_review['created_at'])); ?></div>
+                </div>
+              </div>
+            <?php endif; ?>
+
+            <?php if (empty($rev)): ?>
+              <div class="text-muted">No reviews yet.</div>
+            <?php else: ?>
+              <div class="list-group">
+                <?php foreach ($rev as $r): ?>
+                  <div class="list-group-item bg-dark-subtle border-0 mb-2 rounded">
+                    <div class="d-flex align-items-center justify-content-between">
+                      <div class="fw-semibold"><?php echo htmlspecialchars($r['name']); ?></div>
+                      <div class="text-nowrap">
+                        <?php $fr=(int)$r['rating']; for($i=0;$i<5;$i++){ echo $i<$fr?'<i class=\"fas fa-star text-warning\"></i>':'<i class=\"far fa-star text-warning\"></i>'; } ?>
+                      </div>
+                    </div>
+                    <?php if (!empty($r['review_text'])): ?>
+                      <div class="mt-1 text-muted"><?php echo nl2br(htmlspecialchars($r['review_text'])); ?></div>
+                    <?php endif; ?>
+                    <?php 
+                      $imgs = [];
+                      if (!empty($r['images'])) {
+                        $imgs = array_values(array_filter(array_map('trim', explode(',', $r['images']))));
+                      }
+                    ?>
+                    <?php if (!empty($imgs)): ?>
+                      <div class="mt-2 d-flex flex-wrap gap-2">
+                        <?php foreach ($imgs as $im): $src = 'assets/img/reviews/' . $im; if (!file_exists(__DIR__ . '/' . $src)) continue; ?>
+                          <a href="<?php echo htmlspecialchars($src); ?>" target="_blank" rel="noopener">
+                            <img src="<?php echo htmlspecialchars($src); ?>" alt="review image" style="width:80px;height:80px;object-fit:cover;border-radius:6px;border:1px solid var(--og-border)">
+                          </a>
+                        <?php endforeach; ?>
+                      </div>
+                    <?php endif; ?>
+                    <div class="small text-muted mt-1 d-flex justify-content-between align-items-center">
+                      <span><?php echo date('M j, Y g:i a', strtotime($r['created_at'])); ?></span>
+                      <span class="d-inline-flex align-items-center gap-2">
+                        <form method="POST" class="d-inline">
+                          <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                          <input type="hidden" name="review_id" value="<?php echo (int)$r['id']; ?>">
+                          <button class="btn btn-sm btn-outline-success" name="review_vote" <?php echo (!isLoggedIn() || (isset($_SESSION['user_id']) && (int)$_SESSION['user_id']===(int)$r['user_id'])) ? 'disabled' : '';?> title="Mark helpful"><i class="fas fa-thumbs-up"></i> Helpful (<?php echo (int)($r['helpful_count'] ?? 0); ?>)</button>
+                        </form>
+                        <button class="btn btn-sm btn-outline-danger" data-bs-toggle="collapse" data-bs-target="#rep<?php echo (int)$r['id']; ?>" aria-expanded="false" aria-controls="rep<?php echo (int)$r['id']; ?>" <?php echo !isLoggedIn() ? 'disabled' : '';?>><i class="fas fa-flag"></i> Report</button>
+                      </span>
+                    </div>
+                    <div class="collapse mt-2" id="rep<?php echo (int)$r['id']; ?>">
+                      <form method="POST" class="border rounded p-2">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token']); ?>">
+                        <input type="hidden" name="review_id" value="<?php echo (int)$r['id']; ?>">
+                        <div class="input-group">
+                          <input type="text" name="reason" maxlength="255" class="form-control" placeholder="Reason (spam, abuse, off-topic, etc.)">
+                          <button class="btn btn-danger" name="review_report"><i class="fas fa-paper-plane"></i> Submit</button>
+                        </div>
+                      </form>
+                    </div>
+                  </div>
+                <?php endforeach; ?>
+              </div>
+              <?php if ($rTotalPages>1): ?>
+              <nav class="mt-2" aria-label="Reviews pagination">
+                <ul class="pagination pagination-sm justify-content-center">
+                  <?php 
+                    $qs = $_GET; unset($qs['rpage']); $qs['id']=$product_id; 
+                    $rlink = function($p) use ($qs){ $qs['rpage']=$p; return 'product_details.php?'.http_build_query($qs).'#reviews'; };
+                  ?>
+                  <li class="page-item <?php echo $rpage<=1?'disabled':''; ?>"><a class="page-link" href="<?php echo $rlink(max(1,$rpage-1)); ?>">Prev</a></li>
+                  <?php for($p=max(1,$rpage-2); $p<=min($rTotalPages,$rpage+2); $p++): ?>
+                    <li class="page-item <?php echo $p===$rpage?'active':''; ?>"><a class="page-link" href="<?php echo $rlink($p); ?>"><?php echo $p; ?></a></li>
+                  <?php endfor; ?>
+                  <li class="page-item <?php echo $rpage>=$rTotalPages?'disabled':''; ?>"><a class="page-link" href="<?php echo $rlink(min($rTotalPages,$rpage+1)); ?>">Next</a></li>
+                </ul>
+              </nav>
+              <?php endif; ?>
+            <?php endif; ?>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Escrow Information -->
     <div class="row mt-4">
         <div class="col-12">

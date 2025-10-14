@@ -57,8 +57,12 @@ body{
 .nav-list li a{
   display:flex;align-items:center;gap:10px;
   padding:10px 12px;border-radius:10px;color:#d1d5db;text-decoration:none;font-weight:500;
+  transition: background .18s ease, color .18s ease, box-shadow .18s ease;
 }
-.nav-list li a:hover,.nav-list li a.active{background:rgba(199,163,75,0.12);color:var(--md-primary);}
+.nav-list li a:hover,.nav-list li a.active{background:rgba(199,163,75,0.12);color:var(--md-primary);} 
+.nav-list li a:focus-visible{outline:2px solid rgba(199,163,75,.55); outline-offset: 2px;}
+.nav-list li a.active{position:relative;}
+.nav-list li a.active::before{content:"";position:absolute;left:6px;top:8px;bottom:8px;width:3px;border-radius:2px;background:linear-gradient(180deg, rgba(199,163,75,.95), rgba(168,132,42,.95));}
 .nav-list i{width:20px;text-align:center;}
 .badge-soft{background:rgba(199,163,75,0.15);color:var(--md-primary);border-radius:30px;font-size:11px;padding:2px 8px;margin-left:auto;}
 

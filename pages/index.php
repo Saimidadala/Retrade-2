@@ -5,8 +5,13 @@ $page_title = 'Home';
 
 // Get search and filter parameters
 $search = $_GET['search'] ?? '';
-$category = $_GET['category'] ?? '';
+// Support multi-select categories: accept string or array
+$categoryParam = $_GET['category'] ?? [];
+if (!is_array($categoryParam)) {
+    $categoryParam = ($categoryParam !== '') ? [$categoryParam] : [];
+}
 $condition_min = $_GET['condition_min'] ?? '';
+$min_price = $_GET['min_price'] ?? '';
 $max_price = $_GET['max_price'] ?? '';
 // Sorting: newest (default), price_asc, price_desc
 $sort = $_GET['sort'] ?? 'newest';
@@ -26,14 +31,19 @@ if (!empty($search)) {
     $params[] = "%$search%";
 }
 
-if (!empty($category)) {
-    $where .= " AND p.category = ?";
-    $params[] = $category;
+if (!empty($categoryParam)) {
+    $place = implode(',', array_fill(0, count($categoryParam), '?'));
+    $where .= " AND p.category IN ($place)";
+    foreach ($categoryParam as $c) { $params[] = $c; }
 }
 
-if (!empty($max_price)) {
+if ($min_price !== '' && is_numeric($min_price)) {
+    $where .= " AND p.price >= ?";
+    $params[] = (int)$min_price;
+}
+if ($max_price !== '' && is_numeric($max_price)) {
     $where .= " AND p.price <= ?";
-    $params[] = $max_price;
+    $params[] = (int)$max_price;
 }
 
 // Condition minimum filter using grade ordering in PHP -> convert to IN list
@@ -67,7 +77,10 @@ $stmt->execute($params);
 $total_count = (int)$stmt->fetchColumn();
 
 // Main query w/ pagination
-$query = "SELECT p.*, u.name as seller_name, u.email as seller_email" . $base . $where . " ORDER BY $orderBy LIMIT $per_page OFFSET $offset";
+$query = "SELECT p.*, u.name as seller_name, u.email as seller_email,
+                 (SELECT ROUND(AVG(r.rating),1) FROM reviews r WHERE r.product_id=p.id AND r.status='approved') AS avg_rating,
+                 (SELECT COUNT(*) FROM reviews r2 WHERE r2.product_id=p.id AND r2.status='approved') AS reviews_count
+          " . $base . $where . " ORDER BY $orderBy LIMIT $per_page OFFSET $offset";
 
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
@@ -76,6 +89,18 @@ $products = $stmt->fetchAll();
 // Get categories for filter from categories table (show all available categories)
 $stmt = $pdo->query("SELECT name FROM categories ORDER BY name");
 $categories = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+// Determine max price cap for range slider UI
+try {
+    $capStmt = $pdo->query("SELECT CEIL(MAX(price)) FROM products WHERE status='approved'");
+    $price_cap = (int)($capStmt->fetchColumn() ?: 0);
+    if ($price_cap <= 0) { $price_cap = 100000; }
+} catch (Throwable $e) { $price_cap = 100000; }
+
+// Normalize min/max price input and clamp to cap for safety
+if ($min_price !== '') { $min_price = (string)max(0, min((int)$min_price, $price_cap)); }
+if ($max_price !== '') { $max_price = (string)max(0, min((int)$max_price, $price_cap)); }
+if ($min_price !== '' && $max_price !== '' && (int)$min_price > (int)$max_price) { $t=$min_price; $min_price=$max_price; $max_price=$t; }
 
 // Compute Trending products using activity signals
 // Score = tx(30d)*5 + cart*3 + wishlist*2 + recencyBoost
@@ -239,7 +264,7 @@ include 'includes/header.php';
         <div class="col-12">
             <div class="card">
                 <div class="card-body">
-                    <form method="GET" class="row g-3">
+                    <form method="GET" class="row g-3 align-items-end" role="search" aria-label="Product filters">
                         <div class="col-md-3">
                             <label for="search" class="form-label">Search Products</label>
                             <input type="text" class="form-control" id="search" name="search" 
@@ -247,21 +272,59 @@ include 'includes/header.php';
                                    value="<?php echo htmlspecialchars($search); ?>">
                         </div>
                         <div class="col-md-3">
-                            <label for="category" class="form-label">Category</label>
-                            <select class="form-select" id="category" name="category">
-                                <option value="">All Categories</option>
+                            <label class="form-label">Category</label>
+                            <select class="form-select d-none" id="category" name="category[]" multiple aria-hidden="true">
                                 <?php foreach ($categories as $cat): ?>
-                                    <option value="<?php echo htmlspecialchars($cat); ?>" 
-                                            <?php echo $category === $cat ? 'selected' : ''; ?>>
-                                        <?php echo htmlspecialchars($cat); ?>
-                                    </option>
+                                    <option value="<?php echo htmlspecialchars($cat); ?>" <?php echo in_array($cat, $categoryParam, true) ? 'selected' : ''; ?>><?php echo htmlspecialchars($cat); ?></option>
                                 <?php endforeach; ?>
                             </select>
+                            <div class="dropdown w-100">
+                                <button class="btn btn-outline-secondary w-100 text-start d-flex justify-content-between align-items-center" type="button" data-bs-toggle="dropdown" aria-expanded="false" id="categoryDropdownBtn">
+                                    <span id="categoryDropdownLabel">Choose categories</span>
+                                    <i class="fas fa-chevron-down small"></i>
+                                </button>
+                                <div class="dropdown-menu p-2 w-100" style="max-height: 260px; overflow:auto">
+                                    <div class="mb-2 position-sticky top-0 bg-dark p-1 rounded">
+                                        <input type="text" class="form-control form-control-sm" placeholder="Search categories..." id="categorySearchBox">
+                                    </div>
+                                    <div id="categoryList">
+                                        <?php foreach ($categories as $cat): $checked = in_array($cat, $categoryParam, true); $icon = $catIcons[$cat] ?? 'fa-tag'; ?>
+                                        <label class="dropdown-item d-flex align-items-center gap-2">
+                                            <input type="checkbox" class="form-check-input flex-shrink-0 category-check" value="<?php echo htmlspecialchars($cat); ?>" <?php echo $checked?'checked':''; ?>>
+                                            <i class="fas <?php echo htmlspecialchars($icon); ?> text-warning"></i>
+                                            <span class="flex-grow-1"><?php echo htmlspecialchars($cat); ?></span>
+                                        </label>
+                                        <?php endforeach; ?>
+                                    </div>
+                                    <div class="d-flex gap-2 mt-2">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" id="catClearBtn">Clear</button>
+                                        <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="dropdown">Done</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div id="categoryHelp" class="form-text text-muted">Select one or more categories</div>
                         </div>
-                        <div class="col-md-3">
-                            <label for="max_price" class="form-label">Max Price (₹)</label>
-                            <input type="number" class="form-control" id="max_price" name="max_price" 
-                                   placeholder="Enter max price" value="<?php echo htmlspecialchars($max_price); ?>">
+                        <div class="col-md-4">
+                            <label class="form-label">Price Range (₹)</label>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text">Min</span>
+                                        <span class="input-group-text">₹</span>
+                                        <input type="number" class="form-control" id="min_price" name="min_price" min="0" max="<?php echo (int)$price_cap; ?>" step="100" placeholder="0" value="<?php echo htmlspecialchars($min_price); ?>" aria-label="Min price input">
+                                    </div>
+                                </div>
+                                <div class="col-6">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text">Max</span>
+                                        <span class="input-group-text">₹</span>
+                                        <input type="number" class="form-control" id="max_price" name="max_price" min="0" max="<?php echo (int)$price_cap; ?>" step="100" placeholder="<?php echo (int)$price_cap; ?>" value="<?php echo htmlspecialchars($max_price); ?>" aria-label="Max price input">
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <div class="form-text text-muted">Type values; we keep Min ≤ Max automatically</div>
+                                </div>
+                            </div>
                         </div>
                         <div class="col-md-3">
                             <label for="condition_min" class="form-label">Minimum Condition</label>
@@ -281,14 +344,34 @@ include 'includes/header.php';
                             </select>
                         </div>
                         <div class="col-md-2">
+                            <label for="per_page" class="form-label">Per Page</label>
+                            <select class="form-select" id="per_page" name="per_page">
+                                <?php foreach ([12, 24, 36, 48] as $pp): ?>
+                                    <option value="<?php echo $pp; ?>" <?php echo (int)$per_page===$pp?'selected':''; ?>><?php echo $pp; ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
                             <label class="form-label">&nbsp;</label>
-                            <div class="d-grid">
+                            <div class="d-grid gap-2">
                                 <button type="submit" class="btn btn-primary">
-                                    <i class="fas fa-search"></i> Search
+                                    <i class="fas fa-search"></i> Apply
                                 </button>
+                                <a href="index.php" class="btn btn-outline-secondary" aria-label="Clear all filters">Clear</a>
                             </div>
                         </div>
                     </form>
+                    <div class="mt-2" id="activeFilterBadges" aria-live="polite">
+                        <?php if (!empty($categoryParam)): ?>
+                            <?php foreach ($categoryParam as $cat): $icon = $catIcons[$cat] ?? 'fa-tag'; ?>
+                                <span class="badge bg-dark-subtle text-light me-1 mb-1 active-filter-badge" data-value="<?php echo htmlspecialchars($cat); ?>">
+                                    <i class="fas <?php echo htmlspecialchars($icon); ?> text-warning"></i>
+                                    <span class="ms-1"><?php echo htmlspecialchars($cat); ?></span>
+                                    <button type="button" class="btn-close btn-close-white btn-close-badge ms-2" aria-label="Remove" style="filter: invert(1);"></button>
+                                </span>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
         </div>
@@ -382,36 +465,23 @@ include 'includes/header.php';
         </div>
     <?php else: ?>
         <div class="row" id="productsSection">
-            <?php foreach ($products as $product): if (!($product['image'] && file_exists("assets/img/" . $product['image']))) continue; ?>
+            <?php foreach ($products as $product): ?>
                 <div class="col-lg-4 col-md-6 mb-4">
                     <div class="card product-card h-100">
                         <div class="position-relative">
-                            <img src="assets/img/<?php echo htmlspecialchars($product['image']); ?>" 
+                            <img src="assets/img/<?php echo htmlspecialchars($product['image']); ?>" onerror="this.onerror=null; this.src='https://via.placeholder.com/400x300?text=No+Image';" 
                                  class="card-img-top aspect-4x3 rounded-12" 
                                  alt="<?php echo htmlspecialchars($product['title']); ?>" loading="lazy">
-                            <?php if ($product['category']): ?>
-                                <span class="badge bg-primary position-absolute top-0 start-0 m-2">
-                                    <?php echo htmlspecialchars($product['category']); ?>
-                                </span>
-                            <?php endif; ?>
+                            <?php /* removed top overlay tag chip; chips moved into body */ ?>
                             <?php if (isLoggedIn() && getUserRole()==='buyer' && ($_SESSION['user_id'] ?? 0) != $product['seller_id']): ?>
                               <div class="position-absolute top-0 end-0 m-2 quick-actions d-flex gap-1">
                                 <button class="btn btn-sm btn-outline-secondary wishlistBtn" 
-                                  data-product-id="<?php echo (int)$product['id']; ?>" title="Add to wishlist" aria-label="Add to wishlist">
+                                  data-product-id="<?php echo (int)$product['id']; ?>" title="Add to wishlist" aria-label="Add to wishlist" data-bs-toggle="tooltip">
                                   <i class="fas fa-heart"></i>
                                 </button>
                                 <button class="btn btn-sm btn-outline-secondary addToCartBtn" 
-                                  data-product-id="<?php echo (int)$product['id']; ?>" title="Add to cart" aria-label="Add to cart">
+                                  data-product-id="<?php echo (int)$product['id']; ?>" title="Add to cart" aria-label="Add to cart" data-bs-toggle="tooltip">
                                   <i class="fas fa-cart-plus"></i>
-                                </button>
-                                <button class="btn btn-sm btn-outline-primary openChatBtn" 
-                                  data-role="buyer"
-                                  data-product-id="<?php echo (int)$product['id']; ?>"
-                                  data-seller-id="<?php echo (int)$product['seller_id']; ?>"
-                                  data-buyer-id="<?php echo (int)($_SESSION['user_id'] ?? 0); ?>"
-                                  data-product-title="<?php echo htmlspecialchars($product['title']); ?>"
-                                  title="Negotiate" aria-label="Negotiate">
-                                  <i class="fas fa-comments"></i>
                                 </button>
                               </div>
                             <?php endif; ?>
@@ -419,26 +489,39 @@ include 'includes/header.php';
                         
                         <div class="card-body d-flex flex-column">
                             <h5 class="card-title"><?php echo htmlspecialchars($product['title']); ?></h5>
-                            <?php if (!empty($product['condition_grade'])): ?>
-                                <div class="mb-2"><span class="badge bg-secondary">Condition: <?php echo htmlspecialchars($product['condition_grade']); ?></span></div>
+                            <div class="d-flex flex-wrap gap-2 mb-2">
+                                <?php if (!empty($product['category'])): ?>
+                                    <span class="tag-chip"><i class="fas fa-tag me-1"></i><?php echo htmlspecialchars($product['category']); ?></span>
+                                <?php endif; ?>
+                                <?php if (!empty($product['condition_grade'])): ?>
+                                    <span class="tag-chip tag-chip-muted">Condition: <?php echo htmlspecialchars($product['condition_grade']); ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if (!empty($product['reviews_count'])): ?>
+                              <div class="mb-2 d-flex align-items-center gap-2" title="Average rating">
+                                <?php 
+                                  $ar = (float)($product['avg_rating'] ?? 0); 
+                                  $full = (int)floor($ar); $half = ($ar - $full) >= 0.5 ? 1 : 0; $empty = 5 - $full - $half;
+                                  for ($i=0;$i<$full;$i++) echo '<i class=\"fas fa-star text-warning\"></i>';
+                                  if ($half) echo '<i class=\"fas fa-star-half-alt text-warning\"></i>';
+                                  for ($i=0;$i<$empty;$i++) echo '<i class=\"far fa-star text-warning\"></i>';
+                                ?>
+                                <small class="text-muted">(<?php echo number_format((float)$product['avg_rating'],1); ?> · <?php echo (int)$product['reviews_count']; ?>)</small>
+                              </div>
                             <?php endif; ?>
+                            <?php /* condition now shown above as a muted chip */ ?>
                             <p class="card-text text-muted flex-grow-1">
                                 <?php echo htmlspecialchars(substr($product['description'], 0, 100)) . '...'; ?>
                             </p>
                             <div class="mt-auto">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="product-price"><?php echo formatPrice($product['price']); ?></span>
+                                    <span class="price-chip"><?php echo formatPrice($product['price']); ?></span>
                                     <small class="text-muted">
                                         <i class="fas fa-user"></i> <?php echo htmlspecialchars($product['seller_name']); ?>
                                     </small>
                                 </div>
-                                <div class="d-flex justify-content-between text-muted small mb-2">
+                                <div class="d-flex text-muted small mb-2 gap-3">
                                     <span><i class="far fa-clock"></i> <?php echo getTimeAgo($product['created_at']); ?></span>
-                                    <?php if (!empty($product['category'])): ?>
-                                        <span><i class="fas fa-tag"></i> <?php echo htmlspecialchars($product['category']); ?></span>
-                                    <?php else: ?>
-                                        <span>&nbsp;</span>
-                                    <?php endif; ?>
                                 </div>
                                 <div class="d-grid gap-2">
                                     <a href="product_details.php?id=<?php echo $product['id']; ?>" 
@@ -454,14 +537,6 @@ include 'includes/header.php';
                                                 data-buyer-id="<?php echo (int)($_SESSION['user_id'] ?? 0); ?>"
                                                 data-product-title="<?php echo htmlspecialchars($product['title']); ?>">
                                                 <i class="fas fa-comments"></i> Negotiate
-                                            </button>
-                                            <button class="btn btn-outline-secondary wishlistBtn" 
-                                                data-product-id="<?php echo (int)$product['id']; ?>" title="Wishlist">
-                                                <i class="fas fa-heart"></i>
-                                            </button>
-                                            <button class="btn btn-success addToCartBtn" 
-                                                data-product-id="<?php echo (int)$product['id']; ?>" title="Add to Cart">
-                                                <i class="fas fa-cart-plus"></i>
                                             </button>
                                         </div>
                                     <?php endif; ?>

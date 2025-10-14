@@ -4,7 +4,7 @@ $role = getUserRole();
 ?>
 <aside class="sidebar" id="appSidebar">
   <div class="brand">
-    <i class="fas fa-layer-group"></i>
+    <i class="fas fa-layer-group" aria-hidden="true"></i>
     <span>Retrade</span>
   </div>
 
@@ -16,9 +16,11 @@ $role = getUserRole();
   <div class="nav-section">
     <div class="nav-section-title">Main</div>
     <ul class="nav-list">
-      <li><a href="index.php" class="<?php echo ($page_title ?? '') === 'Home' ? 'active' : ''; ?>"><i class="fas fa-home"></i> <span>Home</span></a></li>
-      <?php if (isLoggedIn()): ?>
-        <li><a href="dashboard.php" class="<?php echo ($page_title ?? '') === 'Dashboard' ? 'active' : ''; ?>"><i class="fas fa-gauge"></i> <span>Dashboard</span></a></li>
+      <?php $homeActive = ($page_title ?? '') === 'Home'; ?>
+      <li><a href="index.php" class="<?php echo $homeActive ? 'active' : ''; ?>" <?php echo $homeActive ? 'aria-current="page"' : ''; ?>><i class="fas fa-home" aria-hidden="true"></i> <span>Home</span></a></li>
+      <?php if (isLoggedIn() && $role !== 'admin'): ?>
+        <?php $dashActive = ($page_title ?? '') === 'Dashboard'; ?>
+        <li><a href="dashboard.php" class="<?php echo $dashActive ? 'active' : ''; ?>" <?php echo $dashActive ? 'aria-current="page"' : ''; ?>><i class="fas fa-gauge" aria-hidden="true"></i> <span>Dashboard</span></a></li>
       <?php endif; ?>
     </ul>
   </div>
@@ -27,7 +29,8 @@ $role = getUserRole();
   <div class="nav-section">
     <div class="nav-section-title">Seller</div>
     <ul class="nav-list">
-      <li><a href="add_product.php" class="<?php echo ($page_title ?? '') === 'Add Product' ? 'active' : ''; ?>"><i class="fas fa-plus"></i> <span>Add Product</span></a></li>
+      <?php $addActive = ($page_title ?? '') === 'Add Product'; ?>
+      <li><a href="add_product.php" class="<?php echo $addActive ? 'active' : ''; ?>" <?php echo $addActive ? 'aria-current="page"' : ''; ?>><i class="fas fa-plus" aria-hidden="true"></i> <span>Add Product</span></a></li>
     </ul>
   </div>
   <?php endif; ?>
@@ -36,10 +39,11 @@ $role = getUserRole();
   <div class="nav-section">
     <div class="nav-section-title">Admin</div>
     <ul class="nav-list">
-      <li><a href="admin_panel.php" class="<?php echo ($page_title ?? '') === 'Admin' ? 'active' : ''; ?>"><i class="fas fa-sliders-h"></i> <span>Dashboard</span></a></li>
-      <li><a href="manage_users.php"><i class="fas fa-users"></i> <span>Manage Users</span></a></li>
-      <li><a href="approve_product.php"><i class="fas fa-check-circle"></i> <span>Approve Products</span></a></li>
-      <li><a href="manage_payments.php"><i class="fas fa-credit-card"></i> <span>Manage Payments</span></a></li>
+      <?php $adminActive = ($page_title ?? '') === 'Admin Dashboard'; ?>
+      <li><a href="admin_panel.php" class="<?php echo $adminActive ? 'active' : ''; ?>" <?php echo $adminActive ? 'aria-current="page"' : ''; ?>><i class="fas fa-sliders-h" aria-hidden="true"></i> <span>Admin Dashboard</span></a></li>
+      <li><a href="manage_users.php"><i class="fas fa-users" aria-hidden="true"></i> <span>Manage Users</span></a></li>
+      <li><a href="approve_product.php"><i class="fas fa-check-circle" aria-hidden="true"></i> <span>Approve Products</span></a></li>
+      <li><a href="manage_payments.php"><i class="fas fa-credit-card" aria-hidden="true"></i> <span>Manage Payments</span></a></li>
     </ul>
   </div>
   <?php endif; ?>
@@ -48,10 +52,10 @@ $role = getUserRole();
     <div class="nav-section-title">Account</div>
     <ul class="nav-list">
       <?php if (isLoggedIn()): ?>
-        <li><a href="logout.php"><i class="fas fa-sign-out-alt"></i> <span>Logout</span></a></li>
+        <li><a href="logout.php"><i class="fas fa-sign-out-alt" aria-hidden="true"></i> <span>Logout</span></a></li>
       <?php else: ?>
-        <li><a href="login.php"><i class="fas fa-sign-in-alt"></i> <span>Login</span></a></li>
-        <li><a href="register.php"><i class="fas fa-user-plus"></i> <span>Register</span></a></li>
+        <li><a href="login.php"><i class="fas fa-sign-in-alt" aria-hidden="true"></i> <span>Login</span></a></li>
+        <li><a href="register.php"><i class="fas fa-user-plus" aria-hidden="true"></i> <span>Register</span></a></li>
       <?php endif; ?>
     </ul>
   </div>

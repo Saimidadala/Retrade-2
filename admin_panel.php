@@ -18,7 +18,8 @@ $stats = [
     'disputes' => 0,
     'released_payments' => 0,
     'refunded_payments' => 0,
-    'commission_earned' => 0.00
+    'commission_earned' => 0.00,
+    'open_complaints' => 0
 ];
 
 // Fetch aggregated stats
@@ -48,6 +49,14 @@ $stmt = $pdo->query("SELECT COUNT(*) FROM transactions WHERE status='refunded'")
 $stats['refunded_payments'] = (int)$stmt->fetchColumn();
 $stmt = $pdo->query("SELECT COALESCE(SUM(admin_commission),0) FROM transactions WHERE status='released'");
 $stats['commission_earned'] = (float)$stmt->fetchColumn();
+
+// Complaints stats
+try {
+    $stmt = $pdo->query("SELECT COUNT(*) FROM complaints WHERE status='open'");
+    $stats['open_complaints'] = (int)$stmt->fetchColumn();
+} catch (Throwable $e) {
+    $stats['open_complaints'] = 0;
+}
 
 // Recent items
 $recent_products = $pdo->query("SELECT p.*, u.name AS seller_name FROM products p JOIN users u ON p.seller_id=u.id ORDER BY p.created_at DESC LIMIT 5")->fetchAll();
@@ -132,9 +141,9 @@ include 'includes/header.php';
         <div class="col-md-3">
             <div class="card dashboard-card text-center">
                 <div class="card-body">
-                    <div class="fw-bold text-success"><?php echo $stats['approved_products']; ?></div>
-                    <small class="text-muted">Approved Products</small>
-                    <div class="mt-2"><a href="approve_product.php?filter=approved" class="btn btn-sm btn-outline-success">View</a></div>
+                    <div class="fw-bold text-danger"><?php echo $stats['open_complaints']; ?></div>
+                    <small class="text-muted">Open Complaints</small>
+                    <div class="mt-2"><a href="manage_complaints.php" class="btn btn-sm btn-outline-danger">Review</a></div>
                 </div>
             </div>
         </div>

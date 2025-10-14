@@ -22,8 +22,8 @@
     <link rel="stylesheet" href="assets/css/style.css?v=<?php echo $styleV; ?>">
     <link rel="stylesheet" href="assets/css/admin.css?v=<?php echo $adminV; ?>">
     <link rel="stylesheet" href="assets/css/chat.css?v=<?php echo $chatV; ?>">
-</head>
-<body>
+  </head>
+  <body>
     <div class="layout">
         <?php include __DIR__ . '/sidebar.php'; ?>
         <div class="main">
@@ -83,10 +83,6 @@
                                     <input class="form-check-input" type="checkbox" id="messagesOnlyUnread">
                                     <label class="form-check-label" for="messagesOnlyUnread">Unread only</label>
                                   </div>
-                                </div>
-                                <div class="d-flex gap-2">
-                                    <a href="inbox.php" class="btn btn-sm btn-ghost" aria-label="Go to inbox">Go to Inbox</a>
-                                    <button class="btn btn-sm btn-outline-secondary" id="openInboxBtn">Open Inbox</button>
                                 </div>
                             </div>
                             <div id="messagesList" style="max-height: 380px; overflow:auto;">

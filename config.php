@@ -96,4 +96,82 @@ function getTimeAgo($datetime) {
     if ($time < 31536000) return floor($time/2592000) . ' months ago';
     return floor($time/31536000) . ' years ago';
 }
+
+// Compute seller trust metrics and a derived trust score
+// Returns: [
+//   'trusted' => bool,
+//   'score' => float (0-100),
+//   'metrics' => [ 'avg_rating'=>float, 'reviews_count'=>int, 'total_sales'=>int, 'confirmed_ratio'=>float, 'open_complaints_last_90d'=>int, 'complaint_rate'=>float, 'account_age_days'=>int ]
+// ]
+function getSellerTrust(PDO $pdo, int $seller_id): array {
+    $seller_id = (int)$seller_id;
+    if ($seller_id <= 0) return ['trusted'=>false,'score'=>0.0,'metrics'=>[]];
+
+    // Account age
+    $ua = $pdo->prepare("SELECT created_at FROM users WHERE id=? AND role='seller' LIMIT 1");
+    $ua->execute([$seller_id]);
+    $created = $ua->fetchColumn();
+    $ageDays = $created ? max(0, (int) floor((time() - strtotime($created)) / 86400)) : 0;
+
+    // Ratings across seller's products
+    $r = $pdo->prepare("SELECT ROUND(AVG(r.rating),2) avg_rating, COUNT(*) cnt\n                        FROM reviews r\n                        JOIN products p ON p.id=r.product_id\n                        WHERE p.seller_id=? AND r.status='approved'");
+    $r->execute([$seller_id]);
+    $rowR = $r->fetch() ?: ['avg_rating'=>0,'cnt'=>0];
+    $avgRating = (float)($rowR['avg_rating'] ?? 0);
+    $reviewsCount = (int)($rowR['cnt'] ?? 0);
+
+    // Sales and confirmed deliveries
+    $s = $pdo->prepare("SELECT \n                          COUNT(*) total_sales,\n                          SUM(CASE WHEN delivery_status='confirmed' THEN 1 ELSE 0 END) confirmed\n                        FROM transactions \n                        WHERE seller_id=? AND status IN ('approved','released')");
+    $s->execute([$seller_id]);
+    $rowS = $s->fetch() ?: ['total_sales'=>0,'confirmed'=>0];
+    $totalSales = (int)($rowS['total_sales'] ?? 0);
+    $confirmed = (int)($rowS['confirmed'] ?? 0);
+    $confirmedRatio = $totalSales > 0 ? round($confirmed / max(1,$totalSales), 2) : 0.0;
+
+    // Complaints
+    // Count open complaints in last 90 days and total complaints lifetime
+    $cOpen = $pdo->prepare("SELECT COUNT(*) FROM complaints WHERE seller_id=? AND status IN ('open','in_review') AND created_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)");
+    $cOpen->execute([$seller_id]);
+    $open90 = (int)$cOpen->fetchColumn();
+
+    $cAll = $pdo->prepare("SELECT COUNT(*) FROM complaints WHERE seller_id=?");
+    $cAll->execute([$seller_id]);
+    $allComplaints = (int)$cAll->fetchColumn();
+    $complaintRate = $totalSales > 0 ? round($allComplaints / max(1,$totalSales), 3) : 0.0;
+
+    // Heuristics for trust score (0-100)
+    // Weighting: rating (50), confirmations (30), complaints inverse (15), tenure (5)
+    $ratingScore = min(1.0, max(0.0, ($avgRating - 3.0) / 2.0)); // 3.0 -> 0, 5.0 -> 1
+    $confirmScore = min(1.0, $confirmedRatio); // 0..1
+    $complaintsScore = min(1.0, max(0.0, 1.0 - min(1.0, $complaintRate * 5))); // fast penalty as rate grows
+    $tenureScore = min(1.0, $ageDays / 365.0);
+
+    $score = round(100 * (0.50*$ratingScore + 0.30*$confirmScore + 0.15*$complaintsScore + 0.05*$tenureScore), 1);
+
+    // Trusted threshold + minimum gates
+    $trusted = (
+        $score >= 75 &&
+        $avgRating >= 4.2 &&
+        $reviewsCount >= 5 &&
+        $totalSales >= 10 &&
+        $confirmedRatio >= 0.8 &&
+        $open90 <= 1 &&
+        $complaintRate <= 0.05 &&
+        $ageDays >= 30
+    );
+
+    return [
+        'trusted' => $trusted,
+        'score' => $score,
+        'metrics' => [
+            'avg_rating' => $avgRating,
+            'reviews_count' => $reviewsCount,
+            'total_sales' => $totalSales,
+            'confirmed_ratio' => $confirmedRatio,
+            'open_complaints_last_90d' => $open90,
+            'complaint_rate' => $complaintRate,
+            'account_age_days' => $ageDays,
+        ]
+    ];
+}
 ?>

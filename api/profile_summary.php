@@ -62,6 +62,21 @@ try {
         $sstats = $q2->fetch(PDO::FETCH_ASSOC) ?: [];
 
         $stats = array_merge($pstats, $sstats);
+
+        // Seller's overall rating across approved reviews on their products
+        try {
+            $qr = $pdo->prepare("SELECT ROUND(AVG(r.rating),1) AS avg_rating, COUNT(*) AS reviews_count
+                                  FROM reviews r
+                                  JOIN products p ON p.id = r.product_id
+                                  WHERE p.seller_id = ? AND r.status='approved'");
+            $qr->execute([$user_id]);
+            $rstats = $qr->fetch(PDO::FETCH_ASSOC) ?: ['avg_rating'=>0,'reviews_count'=>0];
+            $stats['seller_avg_rating'] = (float)($rstats['avg_rating'] ?? 0);
+            $stats['seller_reviews_count'] = (int)($rstats['reviews_count'] ?? 0);
+        } catch (Throwable $e) {
+            $stats['seller_avg_rating'] = 0.0;
+            $stats['seller_reviews_count'] = 0;
+        }
     }
 
     $resp = [
