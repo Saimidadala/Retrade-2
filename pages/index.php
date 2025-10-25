@@ -103,7 +103,7 @@ if ($max_price !== '') { $max_price = (string)max(0, min((int)$max_price, $price
 if ($min_price !== '' && $max_price !== '' && (int)$min_price > (int)$max_price) { $t=$min_price; $min_price=$max_price; $max_price=$t; }
 
 // Compute Trending products using activity signals
-// Score = tx(30d)*5 + cart*3 + wishlist*2 + recencyBoost
+// Score = tx(30d)*5 + cart*3 + recencyBoost
 // recencyBoost = max(0, 100 - days_since_created)
 $trending = [];
 try {
@@ -111,7 +111,6 @@ try {
         SELECT p.*, u.name AS seller_name,
                COALESCE(tr.cnt,0) AS tx_cnt,
                COALESCE(ct.cnt,0) AS cart_cnt,
-               COALESCE(wl.cnt,0) AS wl_cnt,
                GREATEST(0, 100 - DATEDIFF(NOW(), p.created_at)) AS recency
         FROM products p
         JOIN users u ON p.seller_id = u.id
@@ -124,11 +123,8 @@ try {
         LEFT JOIN (
             SELECT product_id, COUNT(*) cnt FROM cart GROUP BY product_id
         ) ct ON ct.product_id = p.id
-        LEFT JOIN (
-            SELECT product_id, COUNT(*) cnt FROM wishlist GROUP BY product_id
-        ) wl ON wl.product_id = p.id
         WHERE p.status = 'approved' AND p.image IS NOT NULL AND p.image <> ''
-        ORDER BY (COALESCE(tr.cnt,0)*5 + COALESCE(ct.cnt,0)*3 + COALESCE(wl.cnt,0)*2 + GREATEST(0, 100 - DATEDIFF(NOW(), p.created_at))) DESC,
+        ORDER BY (COALESCE(tr.cnt,0)*5 + COALESCE(ct.cnt,0)*3 + GREATEST(0, 100 - DATEDIFF(NOW(), p.created_at))) DESC,
                  p.created_at DESC
         LIMIT 10
     ";
@@ -472,13 +468,8 @@ include 'includes/header.php';
                             <img src="assets/img/<?php echo htmlspecialchars($product['image']); ?>" onerror="this.onerror=null; this.src='https://via.placeholder.com/400x300?text=No+Image';" 
                                  class="card-img-top aspect-4x3 rounded-12" 
                                  alt="<?php echo htmlspecialchars($product['title']); ?>" loading="lazy">
-                            <?php /* removed top overlay tag chip; chips moved into body */ ?>
                             <?php if (isLoggedIn() && getUserRole()==='buyer' && ($_SESSION['user_id'] ?? 0) != $product['seller_id']): ?>
                               <div class="position-absolute top-0 end-0 m-2 quick-actions d-flex gap-1">
-                                <button class="btn btn-sm btn-outline-secondary wishlistBtn" 
-                                  data-product-id="<?php echo (int)$product['id']; ?>" title="Add to wishlist" aria-label="Add to wishlist" data-bs-toggle="tooltip">
-                                  <i class="fas fa-heart"></i>
-                                </button>
                                 <button class="btn btn-sm btn-outline-secondary addToCartBtn" 
                                   data-product-id="<?php echo (int)$product['id']; ?>" title="Add to cart" aria-label="Add to cart" data-bs-toggle="tooltip">
                                   <i class="fas fa-cart-plus"></i>

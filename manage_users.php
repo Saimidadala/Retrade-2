@@ -27,6 +27,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit();
             }
         }
+    } elseif ($action === 'toggle_active') {
+        $user_id = intval($_POST['user_id'] ?? 0);
+        $active = intval($_POST['active'] ?? 1) ? 1 : 0;
+        if ($user_id) {
+            try {
+                // Block changing your own active status
+                if ($user_id == $_SESSION['user_id']) {
+                    header('Location: manage_users.php?error=cannot_deactivate_self');
+                    exit();
+                }
+                // Block acting on admins
+                $r = $pdo->prepare("SELECT role FROM users WHERE id=?");
+                $r->execute([$user_id]);
+                $role = $r->fetchColumn();
+                if ($role === 'admin') {
+                    header('Location: manage_users.php?error=cannot_modify_admin_active');
+                    exit();
+                }
+                $stmt = $pdo->prepare("UPDATE users SET is_active=? WHERE id=?");
+                $stmt->execute([$active, $user_id]);
+                header('Location: manage_users.php?success=active_updated');
+                exit();
+            } catch (PDOException $e) {
+                header('Location: manage_users.php?error=active_update_failed');
+                exit();
+            }
+        }
+    } elseif ($action === 'delete_user') {
+        $user_id = intval($_POST['user_id'] ?? 0);
+        if ($user_id) {
+            try {
+                if ($user_id == $_SESSION['user_id']) {
+                    header('Location: manage_users.php?error=cannot_delete_self');
+                    exit();
+                }
+                $r = $pdo->prepare("SELECT role FROM users WHERE id=?");
+                $r->execute([$user_id]);
+                $role = $r->fetchColumn();
+                if ($role === 'admin') {
+                    header('Location: manage_users.php?error=cannot_delete_admin');
+                    exit();
+                }
+                $stmt = $pdo->prepare("DELETE FROM users WHERE id=?");
+                $stmt->execute([$user_id]);
+                header('Location: manage_users.php?success=user_deleted');
+                exit();
+            } catch (PDOException $e) {
+                header('Location: manage_users.php?error=delete_failed');
+                exit();
+            }
+        }
     }
 
 }
@@ -34,8 +85,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Search and filter
 $search = trim($_GET['search'] ?? '');
 $role_filter = $_GET['role'] ?? '';
+$status_filter = $_GET['status'] ?? '';
 
-$query = "SELECT id, name, email, role, phone, created_at FROM users WHERE 1=1";
+$query = "SELECT id, name, email, role, phone, is_active, created_at FROM users WHERE 1=1";
 $params = [];
 
 if ($search !== '') {
@@ -48,6 +100,10 @@ if ($search !== '') {
 if (in_array($role_filter, ['buyer','seller','admin'])) {
     $query .= " AND role = ?";
     $params[] = $role_filter;
+}
+if (in_array($status_filter, ['active','inactive'])) {
+    $query .= " AND is_active = ?";
+    $params[] = ($status_filter === 'active') ? 1 : 0;
 }
 
 $query .= " ORDER BY created_at DESC";
@@ -81,7 +137,14 @@ include 'includes/header.php';
                 <div class="col-md-2">
                     <button class="btn btn-primary w-100" type="submit"><i class="fas fa-search"></i> Filter</button>
                 </div>
-                <div class="col-md-3 text-md-end">
+                <div class="col-md-3">
+                    <select class="form-select" name="status">
+                        <option value="">All Status</option>
+                        <option value="active" <?php echo $status_filter==='active'?'selected':''; ?>>Active</option>
+                        <option value="inactive" <?php echo $status_filter==='inactive'?'selected':''; ?>>Inactive</option>
+                    </select>
+                </div>
+                <div class="col-md-1 text-md-end">
                     <span class="badge bg-secondary"><?php echo count($users); ?> users</span>
                 </div>
             </form>
@@ -98,6 +161,7 @@ include 'includes/header.php';
                             <th>Email</th>
                             <th>Phone</th>
                             <th>Role</th>
+                            <th>Status</th>
                             <th>Joined</th>
                             <th class="text-end">Actions</th>
                         </tr>
@@ -111,12 +175,33 @@ include 'includes/header.php';
                             <td>
                                 <span class="badge bg-<?php echo $u['role']==='admin'?'dark':($u['role']==='seller'?'success':'primary'); ?>"><?php echo ucfirst($u['role']); ?></span>
                             </td>
+                            <td>
+                                <?php if ((int)$u['is_active'] === 1): ?>
+                                    <span class="badge bg-success">Active</span>
+                                <?php else: ?>
+                                    <span class="badge bg-secondary">Inactive</span>
+                                <?php endif; ?>
+                            </td>
                             <td><?php echo date('M j, Y', strtotime($u['created_at'])); ?></td>
                             <td class="text-end">
                                 <div class="btn-group">
                                     <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#roleModal<?php echo $u['id']; ?>">
                                         <i class="fas fa-user-shield"></i>
                                     </button>
+                                    <?php if ($u['role'] !== 'admin'): ?>
+                                    <form method="POST" class="d-inline">
+                                        <input type="hidden" name="action" value="toggle_active">
+                                        <input type="hidden" name="user_id" value="<?php echo $u['id']; ?>">
+                                        <input type="hidden" name="active" value="<?php echo (int)!$u['is_active']; ?>">
+                                        <button class="btn btn-sm <?php echo ((int)$u['is_active']===1)?'btn-outline-warning':'btn-outline-success'; ?>" onclick="return confirm('Are you sure you want to <?php echo ((int)$u['is_active']===1)?'deactivate':'activate'; ?> this user?');">
+                                            <i class="fas <?php echo ((int)$u['is_active']===1)?'fa-user-slash':'fa-user-check'; ?>"></i>
+                                        </button>
+                                    </form>
+                                    <!-- Delete button -->
+                                    <button class="btn btn-sm btn-outline-danger" data-bs-toggle="modal" data-bs-target="#deleteModal<?php echo $u['id']; ?>">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                    <?php endif; ?>
                                 </div>
 
                                 <!-- Role Modal -->
@@ -143,6 +228,29 @@ include 'includes/header.php';
                                         <div class="modal-footer">
                                           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                                           <button type="submit" class="btn btn-primary">Update</button>
+                                        </div>
+                                      </form>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <!-- Delete Modal -->
+                                <div class="modal fade" id="deleteModal<?php echo $u['id']; ?>" tabindex="-1" aria-hidden="true">
+                                  <div class="modal-dialog">
+                                    <div class="modal-content">
+                                      <div class="modal-header">
+                                        <h5 class="modal-title text-danger"><i class="fas fa-trash"></i> Delete User</h5>
+                                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                                      </div>
+                                      <form method="POST">
+                                        <div class="modal-body">
+                                          <input type="hidden" name="action" value="delete_user">
+                                          <input type="hidden" name="user_id" value="<?php echo $u['id']; ?>">
+                                          <p class="mb-0">This will permanently delete the user <strong><?php echo htmlspecialchars($u['name']); ?></strong> and their associated data. This action cannot be undone.</p>
+                                        </div>
+                                        <div class="modal-footer">
+                                          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                                          <button type="submit" class="btn btn-danger">Delete</button>
                                         </div>
                                       </form>
                                     </div>

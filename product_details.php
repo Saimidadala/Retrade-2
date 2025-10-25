@@ -531,7 +531,6 @@ include 'includes/header.php';
                     </div>
                     <div class="d-flex gap-2">
                       <?php if ($can_buy && !$already_purchased): ?>
-                        <button class="btn btn-outline-secondary wishlistBtn" data-product-id="<?php echo (int)$product['id']; ?>" aria-label="Add to wishlist"><i class="fas fa-heart"></i></button>
                         <button id="openChatBtnSticky" class="btn btn-primary openChatBtn"
                                 data-product-id="<?php echo (int)$product['id']; ?>"
                                 data-seller-id="<?php echo (int)$product['seller_id']; ?>"

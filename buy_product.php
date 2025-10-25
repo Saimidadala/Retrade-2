@@ -49,8 +49,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_purchase'])) 
 
         // Calculate amounts (no wallet movements)
         $total_amount = $product['price'];
-        $admin_commission = $total_amount * 0.10; // 10% commission
-        $seller_amount = $total_amount - $admin_commission; // 90% to seller
+        $admin_commission = $total_amount * PLATFORM_COMMISSION_RATE; // commission
+        $seller_amount = $total_amount - $admin_commission; // remainder to seller
 
         // Create transaction record as pending; payment will be captured via external gateway
         $stmt = $pdo->prepare("INSERT INTO transactions (buyer_id, seller_id, product_id, amount, admin_commission, seller_amount, status, delivery_status, notes, payment_status) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'pending', 'Awaiting payment confirmation (external gateway)', 'created')");

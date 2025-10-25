@@ -42,8 +42,8 @@ $role = getUserRole();
       <?php $adminActive = ($page_title ?? '') === 'Admin Dashboard'; ?>
       <li><a href="admin_panel.php" class="<?php echo $adminActive ? 'active' : ''; ?>" <?php echo $adminActive ? 'aria-current="page"' : ''; ?>><i class="fas fa-sliders-h" aria-hidden="true"></i> <span>Admin Dashboard</span></a></li>
       <li><a href="manage_users.php"><i class="fas fa-users" aria-hidden="true"></i> <span>Manage Users</span></a></li>
-      <li><a href="approve_product.php"><i class="fas fa-check-circle" aria-hidden="true"></i> <span>Approve Products</span></a></li>
       <li><a href="manage_payments.php"><i class="fas fa-credit-card" aria-hidden="true"></i> <span>Manage Payments</span></a></li>
+      <li><a href="manage_complaints.php"><i class="fas fa-flag" aria-hidden="true"></i> <span>Manage Complaints</span></a></li>
     </ul>
   </div>
   <?php endif; ?>

@@ -1,49 +1,74 @@
 <?php
 require_once 'config.php';
+require_once 'payment_config.php';
 requireRole('admin');
 
 $page_title = 'Manage Payments';
 
-// Handle actions: approve, release, refund
+// Handle actions: release, refund (no manual approval in escrow flow)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $tx_id = intval($_POST['tx_id'] ?? 0);
     $action = $_POST['action'] ?? '';
 
-    if ($tx_id && in_array($action, ['approve','release','refund'])) {
+    if ($tx_id && in_array($action, ['release','refund'])) {
         try {
-            // Load transaction (no wallet balances)
+            // Load transaction
             $stmt = $pdo->prepare("SELECT t.* FROM transactions t WHERE t.id = ?");
             $stmt->execute([$tx_id]);
             $tx = $stmt->fetch();
             if (!$tx) throw new Exception('Transaction not found');
 
             // State machine rules
-            // approve: pending -> approved (no money movement)
-            // release: (pending|approved|disputed) -> released (move seller_amount from admin to seller)
+            // release: (pending|disputed) -> released (move seller_amount from admin to seller)
             // refund: (pending|approved|disputed) -> refunded (move amount from admin to buyer)
 
-            if ($action === 'approve') {
-                if ($tx['status'] !== 'pending') throw new Exception('Only pending can be approved');
-                $stmt = $pdo->prepare("UPDATE transactions SET status = 'approved', notes = CONCAT(notes, '\n\nAdmin approved on ', NOW()) WHERE id = ?");
-                $stmt->execute([$tx_id]);
-            }
-
             if ($action === 'release') {
-                if (!in_array($tx['status'], ['pending','approved']) && $tx['delivery_status'] !== 'disputed') {
+                if (!in_array($tx['status'], ['pending']) && $tx['delivery_status'] !== 'disputed') {
                     throw new Exception('Cannot release in current state');
                 }
-                // Update transaction only (no wallet movements)
-                $stmt = $pdo->prepare("UPDATE transactions SET status = 'released', delivery_status = IF(delivery_status='pending','confirmed',delivery_status), notes = CONCAT(notes, '\n\nAdmin released payment on ', NOW()) WHERE id = ?");
+                // Move escrow to seller balance and mark released
+                $pdo->beginTransaction();
+                $stmt = $pdo->prepare("UPDATE transactions SET status = 'released', delivery_status = IF(delivery_status='pending','confirmed',delivery_status), notes = CONCAT(notes, '\n\nAdmin released payment on ', NOW()) WHERE id = ? AND status IN ('pending')");
                 $stmt->execute([$tx_id]);
+                if ($stmt->rowCount() > 0) {
+                    $u1 = $pdo->prepare("UPDATE users SET balance = balance + ? WHERE id = ?");
+                    $u1->execute([(float)$tx['seller_amount'], (int)$tx['seller_id']]);
+                    $u2 = $pdo->prepare("UPDATE users SET balance = balance - ? WHERE role = 'admin'");
+                    $u2->execute([(float)$tx['seller_amount']]);
+                }
+                $pdo->commit();
             }
 
             if ($action === 'refund') {
                 if (!in_array($tx['status'], ['pending','approved']) && $tx['delivery_status'] !== 'disputed') {
                     throw new Exception('Cannot refund in current state');
                 }
-                // Mark as refunded (no wallet movements)
-                $stmt = $pdo->prepare("UPDATE transactions SET status = 'refunded', notes = CONCAT(notes, '\n\nAdmin refunded on ', NOW()) WHERE id = ?");
+                // Attempt Razorpay refund when applicable
+                $refunded = false;
+                if (RAZORPAY_ENABLED && !empty($tx['razorpay_payment_id']) && ($tx['payment_status'] === 'paid')) {
+                    $ch = curl_init('https://api.razorpay.com/v1/payments/' . urlencode($tx['razorpay_payment_id']) . '/refund');
+                    $payload = http_build_query([
+                        'amount' => (int) round(((float)$tx['amount']) * 100)
+                    ]);
+                    curl_setopt_array($ch, [
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_POST => true,
+                        CURLOPT_POSTFIELDS => $payload,
+                        CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
+                        CURLOPT_USERPWD => RAZORPAY_KEY_ID . ':' . RAZORPAY_KEY_SECRET,
+                    ]);
+                    $response = curl_exec($ch);
+                    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                    $err = curl_error($ch);
+                    curl_close($ch);
+                    if (!$err && $http_code < 400) {
+                        $refunded = true;
+                    }
+                }
+                $pdo->beginTransaction();
+                $stmt = $pdo->prepare("UPDATE transactions SET status = 'refunded', notes = CONCAT(notes, '\n\nAdmin refunded on ', NOW()), payment_status = IF(payment_status='paid','refunded',payment_status) WHERE id = ? AND status IN ('pending','approved')");
                 $stmt->execute([$tx_id]);
+                $pdo->commit();
             }
 
             header('Location: manage_payments.php?success=1');
@@ -59,7 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Filters
 $status = $_GET["status"] ?? "pending"; // pending by default
 $delivery = $_GET["delivery"] ?? ""; // optional: disputed
-$allowed_status = ['pending','approved','released','refunded','rejected','all'];
+$allowed_status = ['pending','released','refunded','rejected','all'];
 if (!in_array($status, $allowed_status)) { $status = 'pending'; }
 
 $query = "SELECT t.*, p.title, u1.name AS buyer_name, u2.name AS seller_name
@@ -105,7 +130,6 @@ include 'includes/header.php';
                     <label class="form-label">Transaction Status</label>
                     <select class="form-select" name="status" onchange="this.form.submit()">
                         <option value="pending" <?php echo $status==='pending'?'selected':''; ?>>Pending</option>
-                        <option value="approved" <?php echo $status==='approved'?'selected':''; ?>>Approved</option>
                         <option value="released" <?php echo $status==='released'?'selected':''; ?>>Released</option>
                         <option value="refunded" <?php echo $status==='refunded'?'selected':''; ?>>Refunded</option>
                         <option value="rejected" <?php echo $status==='rejected'?'selected':''; ?>>Rejected</option>
@@ -163,13 +187,6 @@ include 'includes/header.php';
                                     <td><?php echo date('M j, Y', strtotime($t['created_at'])); ?></td>
                                     <td class="text-end">
                                         <div class="btn-group">
-                                            <form method="POST" class="me-1" onsubmit="return confirm('Approve this payment?');">
-                                                <input type="hidden" name="tx_id" value="<?php echo $t['id']; ?>">
-                                                <input type="hidden" name="action" value="approve">
-                                                <button class="btn btn-sm btn-success" <?php echo $t['status']!=='pending'?'disabled':''; ?>>
-                                                    <i class="fas fa-check"></i>
-                                                </button>
-                                            </form>
                                             <form method="POST" class="me-1" onsubmit="return confirm('Release funds to seller?');">
                                                 <input type="hidden" name="tx_id" value="<?php echo $t['id']; ?>">
                                                 <input type="hidden" name="action" value="release">

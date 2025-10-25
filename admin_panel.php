@@ -10,8 +10,7 @@ $stats = [
     'total_buyers' => 0,
     'total_sellers' => 0,
     'total_products' => 0,
-    'pending_products' => 0,
-    'approved_products' => 0,
+    
     'total_transactions' => 0,
     'pending_payments' => 0,
     'approved_payments' => 0,
@@ -31,16 +30,13 @@ $stmt = $pdo->query("SELECT COUNT(*) FROM users WHERE role='seller'");
 $stats['total_sellers'] = (int)$stmt->fetchColumn();
 $stmt = $pdo->query("SELECT COUNT(*) FROM products");
 $stats['total_products'] = (int)$stmt->fetchColumn();
-$stmt = $pdo->query("SELECT COUNT(*) FROM products WHERE status='pending'");
-$stats['pending_products'] = (int)$stmt->fetchColumn();
-$stmt = $pdo->query("SELECT COUNT(*) FROM products WHERE status='approved'");
-$stats['approved_products'] = (int)$stmt->fetchColumn();
+$stmt = $pdo->query("SELECT COUNT(*) FROM products");
+$stats['total_products'] = (int)$stmt->fetchColumn();
 $stmt = $pdo->query("SELECT COUNT(*) FROM transactions");
 $stats['total_transactions'] = (int)$stmt->fetchColumn();
 $stmt = $pdo->query("SELECT COUNT(*) FROM transactions WHERE status='pending'");
 $stats['pending_payments'] = (int)$stmt->fetchColumn();
-$stmt = $pdo->query("SELECT COUNT(*) FROM transactions WHERE status='approved'");
-$stats['approved_payments'] = (int)$stmt->fetchColumn();
+
 $stmt = $pdo->query("SELECT COUNT(*) FROM transactions WHERE delivery_status='disputed'");
 $stats['disputes'] = (int)$stmt->fetchColumn();
 $stmt = $pdo->query("SELECT COUNT(*) FROM transactions WHERE status='released'");
@@ -69,6 +65,37 @@ include 'includes/header.php';
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h2><i class="fas fa-tools text-warning"></i> Admin Dashboard</h2>
         <a href="index.php" class="btn btn-outline-secondary"><i class="fas fa-home"></i> View Site</a>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="mb-0"><i class="fas fa-bolt"></i> Quick Actions</h5>
+            </div>
+            <div class="quick-actions">
+                <a class="qa-item text-decoration-none" href="manage_payments.php" title="Manage Payments">
+                    <i class="fas fa-credit-card"></i>
+                    <div>
+                        <div class="fw-semibold">Manage Payments</div>
+                        <small class="text-muted-2">Release or refund escrow</small>
+                    </div>
+                </a>
+                <a class="qa-item text-decoration-none" href="manage_users.php" title="Manage Users">
+                    <i class="fas fa-users"></i>
+                    <div>
+                        <div class="fw-semibold">Manage Users</div>
+                        <small class="text-muted-2">Sellers and buyers</small>
+                    </div>
+                </a>
+                <a class="qa-item text-decoration-none" href="manage_complaints.php" title="Manage Complaints">
+                    <i class="fas fa-flag"></i>
+                    <div>
+                        <div class="fw-semibold">Manage Complaints</div>
+                        <small class="text-muted-2">Resolve disputes</small>
+                    </div>
+                </a>
+            </div>
+        </div>
     </div>
 
     <div class="row g-3 mb-4">
@@ -114,15 +141,6 @@ include 'includes/header.php';
         <div class="col-md-3">
             <div class="card dashboard-card text-center">
                 <div class="card-body">
-                    <div class="fw-bold text-warning"><?php echo $stats['pending_products']; ?></div>
-                    <small class="text-muted">Pending Products</small>
-                    <div class="mt-2"><a href="approve_product.php" class="btn btn-sm btn-outline-warning">Review</a></div>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <div class="card dashboard-card text-center">
-                <div class="card-body">
                     <div class="fw-bold text-info"><?php echo $stats['pending_payments']; ?></div>
                     <small class="text-muted">Pending Payments</small>
                     <div class="mt-2"><a href="manage_payments.php" class="btn btn-sm btn-outline-info">Manage</a></div>
@@ -154,7 +172,6 @@ include 'includes/header.php';
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
                     <h5 class="mb-0"><i class="fas fa-clock"></i> Recent Products</h5>
-                    <a class="btn btn-sm btn-primary" href="approve_product.php">Manage</a>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -164,7 +181,6 @@ include 'includes/header.php';
                                     <th>Title</th>
                                     <th>Seller</th>
                                     <th>Price</th>
-                                    <th>Status</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -173,7 +189,6 @@ include 'includes/header.php';
                                         <td><?php echo htmlspecialchars($rp['title']); ?></td>
                                         <td><?php echo htmlspecialchars($rp['seller_name']); ?></td>
                                         <td><?php echo formatPrice($rp['price']); ?></td>
-                                        <td><span class="badge bg-<?php echo $rp['status']==='approved'?'success':($rp['status']==='pending'?'warning':'danger'); ?>"><?php echo ucfirst($rp['status']); ?></span></td>
                                     </tr>
                                 <?php endforeach; ?>
                             </tbody>

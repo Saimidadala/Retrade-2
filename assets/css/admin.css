@@ -98,3 +98,26 @@ body{
   .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1100;display:none;}
   .overlay.show{display:block;}
 }
+
+/* Enhanced admin visuals */
+.stat-card .card-body{padding:18px}
+.stat-card i{color:var(--md-primary)}
+.dashboard-card .card-body{padding:18px}
+.dashboard-card .fw-bold{font-size:22px}
+
+/* Quick actions */
+.quick-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.quick-actions .qa-item{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--md-border);border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,.02), rgba(0,0,0,.08));transition:transform .15s ease, background .15s ease}
+.quick-actions .qa-item i{color:var(--md-primary)}
+.quick-actions .qa-item:hover{transform:translateY(-2px);background:linear-gradient(180deg, rgba(255,255,255,.04), rgba(0,0,0,.08))}
+
+/* Tables */
+.table thead th{border-bottom:1px solid var(--md-border);color:#cbd5e1;font-weight:600}
+.table td,.table th{border-color:var(--md-border)}
+
+/* Buttons */
+.btn{border-radius:10px}
+.btn-outline-secondary{color:#cbd5e1;border-color:var(--md-border)}
+.btn-outline-secondary:hover{background:rgba(255,255,255,.03)}
+.btn-primary{background:linear-gradient(180deg, var(--md-primary), var(--md-primary-dark));border:0}
+.btn-success{background:linear-gradient(180deg, #22c55e, #16a34a);border:0}

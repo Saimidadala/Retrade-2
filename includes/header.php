@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="assets/css/style.css?v=<?php echo $styleV; ?>">
     <link rel="stylesheet" href="assets/css/admin.css?v=<?php echo $adminV; ?>">
     <link rel="stylesheet" href="assets/css/chat.css?v=<?php echo $chatV; ?>">
+    <link rel="stylesheet" href="assets/css/order-actions.css">
   </head>
   <body>
     <div class="layout">
@@ -37,18 +38,10 @@
                 <div class="actions">
                     <?php if (isLoggedIn() && getUserRole()==='buyer'): ?>
                         <?php
-                          // compute light-weight counts
-                          try {
-                            $wc = (int)($pdo->query("SELECT COUNT(*) FROM wishlist WHERE buyer_id=".(int)($_SESSION['user_id']??0))->fetchColumn() ?: 0);
-                          } catch (Throwable $e) { $wc = 0; }
                           try {
                             $cc = (int)($pdo->query("SELECT COUNT(*) FROM cart WHERE buyer_id=".(int)($_SESSION['user_id']??0))->fetchColumn() ?: 0);
                           } catch (Throwable $e) { $cc = 0; }
                         ?>
-                        <a href="wishlist.php" class="icon-btn position-relative" title="Wishlist" aria-label="Open wishlist">
-                            <i class="fas fa-heart"></i>
-                            <?php if ($wc>0): ?><span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"><?php echo $wc; ?></span><?php endif; ?>
-                        </a>
                         <a href="cart.php" class="icon-btn position-relative" title="Cart" aria-label="Open cart">
                             <i class="fas fa-shopping-cart"></i>
                             <?php if ($cc>0): ?><span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-warning text-dark"><?php echo $cc; ?></span><?php endif; ?>

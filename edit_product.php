@@ -24,15 +24,16 @@ if (!$product) {
     exit();
 }
 
-// Get categories
-$stmt = $pdo->query("SELECT name FROM categories ORDER BY name");
-$categories = $stmt->fetchAll(PDO::FETCH_COLUMN);
+// Get categories (id + name)
+$stmt = $pdo->query("SELECT id, name FROM categories ORDER BY name");
+$categories = $stmt->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $title = sanitizeInput($_POST['title']);
     $description = sanitizeInput($_POST['description']);
     $price = floatval($_POST['price']);
-    $category = sanitizeInput($_POST['category']);
+    $category_id = (int)($_POST['category_id'] ?? 0);
+    $category_name = null;
     
     // Validation
     if (empty($title) || empty($description) || $price <= 0) {
@@ -44,6 +45,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($price > 1000000) {
         $error = 'Product price cannot exceed ₹10,00,000.';
     } else {
+        // Resolve category name from id for saving
+        if ($category_id > 0) {
+            try {
+                $st = $pdo->prepare("SELECT name FROM categories WHERE id=?");
+                $st->execute([$category_id]);
+                $category_name = $st->fetchColumn() ?: null;
+            } catch (Throwable $e) { $category_name = null; }
+        }
         $image_name = $product['image']; // Keep existing image by default
         
         // Handle image upload
@@ -85,8 +94,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Reset status to pending if product was previously rejected
                 $new_status = ($product['status'] === 'rejected') ? 'pending' : $product['status'];
                 
-                $stmt = $pdo->prepare("UPDATE products SET title = ?, description = ?, price = ?, category = ?, image = ?, status = ? WHERE id = ? AND seller_id = ?");
-                $stmt->execute([$title, $description, $price, $category, $image_name, $new_status, $product_id, $_SESSION['user_id']]);
+                $stmt = $pdo->prepare("UPDATE products SET title = ?, description = ?, price = ?, category = ?, category_id = ?, image = ?, status = ? WHERE id = ? AND seller_id = ?");
+                $stmt->execute([$title, $description, $price, $category_name, ($category_id ?: null), $image_name, $new_status, $product_id, $_SESSION['user_id']]);
                 
                 $success = 'Product updated successfully!';
                 
@@ -146,13 +155,20 @@ include 'includes/header.php';
                             </div>
                             
                             <div class="col-md-6 mb-3">
-                                <label for="category" class="form-label">Category</label>
-                                <select class="form-select" id="category" name="category">
-                                    <option value="">Select category (optional)</option>
-                                    <?php foreach ($categories as $cat): ?>
-                                        <option value="<?php echo htmlspecialchars($cat); ?>" 
-                                                <?php echo ($_POST['category'] ?? $product['category']) === $cat ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($cat); ?>
+                                <label for="category_id" class="form-label">Category</label>
+                                <select class="form-select" id="category_id" name="category_id">
+                                    <option value="0">Select category (optional)</option>
+                                    <?php 
+                                        $selCatId = (int)($_POST['category_id'] ?? ($product['category_id'] ?? 0));
+                                        // Fallback: if no category_id but product has a category name, try to match
+                                        if ($selCatId === 0 && !empty($product['category'])) {
+                                            foreach ($categories as $c) { if (strcasecmp($c['name'], $product['category']) === 0) { $selCatId = (int)$c['id']; break; } }
+                                        }
+                                        foreach ($categories as $cat): 
+                                    ?>
+                                        <option value="<?php echo (int)$cat['id']; ?>" 
+                                                <?php echo $selCatId === (int)$cat['id'] ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($cat['name']); ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>

@@ -10,6 +10,48 @@ document.addEventListener('DOMContentLoaded', function() {
         onScroll();
         window.addEventListener('scroll', onScroll, { passive: true });
     })();
+
+    // Edit Profile form handler
+    (function(){
+      const form = document.getElementById('editProfileForm');
+      if (!form) return;
+      const alertBox = document.getElementById('editProfileAlert');
+      form.addEventListener('submit', async function(e){
+        if (!form.checkValidity()) {
+          e.preventDefault(); e.stopPropagation();
+          form.classList.add('was-validated');
+          return;
+        }
+        e.preventDefault();
+        form.classList.add('was-validated');
+        try {
+          const fd = new FormData(form);
+          const res = await fetch('api/profile_update.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+          let ok = res.ok; let msg = 'Profile updated successfully';
+          try {
+            const data = await res.json();
+            if (!ok) msg = data && data.error ? data.error : 'Failed to update profile';
+          } catch(_) {}
+          if (alertBox) {
+            alertBox.classList.remove('d-none');
+            alertBox.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger');
+            alertBox.textContent = msg;
+            setTimeout(()=>{ alertBox.classList.add('d-none'); }, 4000);
+          }
+          if (ok) {
+            // Optionally refresh name in header avatar tooltip/name shown
+            try { window.location.hash = '#edit-profile'; } catch(_) {}
+          }
+        } catch (err) {
+          if (alertBox) {
+            alertBox.classList.remove('d-none');
+            alertBox.className = 'alert alert-danger';
+            alertBox.textContent = 'Network error. Please try again.';
+            setTimeout(()=>{ alertBox.classList.add('d-none'); }, 4000);
+          }
+        }
+      });
+    })();
     // Auto-open chat via URL flag (e.g., ?product_id=123&openChat=1)
     try {
         const url = new URL(window.location.href);
@@ -657,7 +699,7 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
           </div>
           <div class="profile-actions d-flex gap-2 mb-3">
-            <a href="dashboard.php#edit-profile" class="btn btn-outline-gold btn-sm" aria-label="Edit your profile"><i class="fas fa-user-edit me-1"></i>Edit Profile</a>
+            <a href="edit_profile.php" class="btn btn-outline-gold btn-sm" aria-label="Edit your profile"><i class="fas fa-user-edit me-1"></i>Edit Profile</a>
             <a href="dashboard.php" class="btn btn-primary btn-sm" aria-label="Go to dashboard"><i class="fas fa-tachometer-alt me-1"></i>Go to Dashboard</a>
           </div>
           <div class="row g-3 mb-3">
@@ -679,7 +721,7 @@ document.addEventListener('DOMContentLoaded', function() {
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Spent</div><div class="fw-bold fs-6">${fmtINR(s.total_spent||0)}</div></div></div>
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Pending</div><div class="fw-bold fs-5 anim-count" data-count="${s.pending_deliveries||0}">0</div></div></div>
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Confirmed</div><div class="fw-bold fs-5 anim-count" data-count="${s.confirmed_deliveries||0}">0</div></div></div>
-              <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Wishlist</div><div class="fw-bold fs-5 anim-count" data-count="${s.wishlist_count||0}">0</div></div></div>
+              
               <div class="col-6 col-md-3"><div class="p-3 border rounded text-center h-100 profile-stat"><div class="text-muted small">Cart</div><div class="fw-bold fs-5 anim-count" data-count="${s.cart_count||0}">0</div></div></div>
             </div>`;
         } else if (isSeller) {
@@ -801,34 +843,81 @@ function makeRequest(url, method = 'GET', data = null) {
     });
 }
 
-// Delegated handlers for Wishlist and Cart buttons
-document.addEventListener('click', async function(e){
-  const wBtn = e.target.closest('.wishlistBtn');
-  if (wBtn) {
-    e.preventDefault();
-    try {
-      const pid = wBtn.getAttribute('data-product-id');
-      const form = new FormData();
-      form.append('product_id', pid);
-      const res = await fetch('api/wishlist_toggle.php', { method: 'POST', body: form, credentials: 'same-origin' });
-      const data = await res.json();
-      if (!res.ok) { alert(data.error || 'Wishlist failed'); return; }
-      if (data.status === 'added') {
-        wBtn.classList.remove('btn-outline-secondary');
-        wBtn.classList.add('btn-secondary');
-        wBtn.innerHTML = '<i class="fas fa-heart"></i>';
-        showAlert('Added to wishlist.', 'success');
-      } else {
-        wBtn.classList.add('btn-outline-secondary');
-        wBtn.classList.remove('btn-secondary');
-        wBtn.innerHTML = '<i class="fas fa-heart"></i>';
-        showAlert('Removed from wishlist.', 'info');
-      }
-    } catch(err){ alert('Wishlist error'); }
-  }
+// Handle payment confirmation
+const handlePaymentConfirmation = async (button) => {
+    const transactionId = button.dataset.id;
+    if (!transactionId) return;
 
-  const cBtn = e.target.closest('.addToCartBtn');
-  if (cBtn) {
+    // Disable button and show loading state
+    const originalText = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Processing...';
+
+    try {
+        const response = await fetch('confirm_payment.php', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: `transaction_id=${encodeURIComponent(transactionId)}`,
+            credentials: 'same-origin'
+        });
+
+        const result = await response.json();
+        
+        if (result.success) {
+            // Show success message
+            showAlert(result.message, 'success');
+            
+            // Update UI
+            const row = button.closest('tr');
+            if (row) {
+                // Update status cell
+                const statusCell = row.querySelector('td:nth-child(4)');
+                if (statusCell) {
+                    statusCell.innerHTML = '<span class="badge bg-info">Processing</span>';
+                }
+                
+                // Update action cell
+                const actionCell = row.querySelector('td:last-child');
+                if (actionCell) {
+                    actionCell.innerHTML = `
+                        <span class="badge bg-info">
+                            <i class="fas fa-check"></i> Confirmed
+                        </span>
+                        <div class="mt-1">
+                            <small class="text-muted">${result.requires_admin_release ? 'Awaiting admin release' : 'Payment released'}</small>
+                        </div>
+                    `;
+                }
+            }
+        } else {
+            throw new Error(result.error || 'Failed to confirm payment');
+        }
+    } catch (error) {
+        console.error('Payment confirmation failed:', error);
+        showAlert(error.message || 'Failed to confirm payment. Please try again.', 'danger');
+        // Re-enable button on error
+        button.disabled = false;
+        button.innerHTML = originalText;
+    }
+};
+
+// Delegated handler for Cart buttons and payment confirmation buttons
+document.addEventListener('click', async function(e) {
+    // Handle payment confirmation button
+    const confirmPayBtn = e.target.closest('.confirm-payment');
+    if (confirmPayBtn) {
+        e.preventDefault();
+        if (confirm('Are you sure you want to confirm this payment? This action cannot be undone.')) {
+            await handlePaymentConfirmation(confirmPayBtn);
+        }
+        return;
+    }
+
+    // Handle cart buttons
+    const cBtn = e.target.closest('.addToCartBtn');
+    if (cBtn) {
     e.preventDefault();
     try {
       const pid = cBtn.getAttribute('data-product-id');

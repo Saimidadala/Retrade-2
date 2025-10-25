@@ -59,7 +59,7 @@ try {
 
     // Create transaction as pending (escrow held externally)
     $total_amount = $product['price'];
-    $admin_commission = $total_amount * 0.10;
+    $admin_commission = $total_amount * PLATFORM_COMMISSION_RATE;
     $seller_amount = $total_amount - $admin_commission;
 
     $ins = $pdo->prepare("INSERT INTO transactions (buyer_id, seller_id, product_id, amount, admin_commission, seller_amount, status, delivery_status, notes, razorpay_order_id, razorpay_payment_id, razorpay_signature, payment_status) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'pending', 'Paid via Razorpay; funds in escrow', ?, ?, ?, 'paid')");

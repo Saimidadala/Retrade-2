@@ -34,10 +34,8 @@ try {
             FROM transactions WHERE buyer_id = ?");
         $q->execute([$user_id]);
         $stats = $q->fetch(PDO::FETCH_ASSOC) ?: [];
-        // Wishlist & Cart counts (best-effort)
-        try {
-            $stats['wishlist_count'] = (int)$pdo->query("SELECT COUNT(*) FROM wishlist WHERE buyer_id=".$user_id)->fetchColumn();
-        } catch (Throwable $e) { $stats['wishlist_count'] = 0; }
+        // Cart count (best-effort); wishlist removed
+        $stats['wishlist_count'] = 0;
         try {
             $stats['cart_count'] = (int)$pdo->query("SELECT COUNT(*) FROM cart WHERE buyer_id=".$user_id)->fetchColumn();
         } catch (Throwable $e) { $stats['cart_count'] = 0; }

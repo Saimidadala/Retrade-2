@@ -121,7 +121,11 @@ function getSellerTrust(PDO $pdo, int $seller_id): array {
     $reviewsCount = (int)($rowR['cnt'] ?? 0);
 
     // Sales and confirmed deliveries
-    $s = $pdo->prepare("SELECT \n                          COUNT(*) total_sales,\n                          SUM(CASE WHEN delivery_status='confirmed' THEN 1 ELSE 0 END) confirmed\n                        FROM transactions \n                        WHERE seller_id=? AND status IN ('approved','released')");
+    $s = $pdo->prepare("SELECT 
+                          COUNT(*) total_sales,
+                          SUM(CASE WHEN delivery_status='confirmed' THEN 1 ELSE 0 END) confirmed
+                        FROM transactions 
+                        WHERE seller_id=?");
     $s->execute([$seller_id]);
     $rowS = $s->fetch() ?: ['total_sales'=>0,'confirmed'=>0];
     $totalSales = (int)($rowS['total_sales'] ?? 0);
@@ -149,16 +153,7 @@ function getSellerTrust(PDO $pdo, int $seller_id): array {
     $score = round(100 * (0.50*$ratingScore + 0.30*$confirmScore + 0.15*$complaintsScore + 0.05*$tenureScore), 1);
 
     // Trusted threshold + minimum gates
-    $trusted = (
-        $score >= 75 &&
-        $avgRating >= 4.2 &&
-        $reviewsCount >= 5 &&
-        $totalSales >= 10 &&
-        $confirmedRatio >= 0.8 &&
-        $open90 <= 1 &&
-        $complaintRate <= 0.05 &&
-        $ageDays >= 30
-    );
+    $trusted = ($confirmed >= 3);
 
     return [
         'trusted' => $trusted,

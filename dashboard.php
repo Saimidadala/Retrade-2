@@ -37,6 +37,8 @@ include 'includes/header.php';
 
     </div>
 
+    
+
     <?php if ($user_role === 'buyer'): ?>
         <!-- Buyer Dashboard -->
         <?php
@@ -66,27 +68,7 @@ include 'includes/header.php';
         $stmt->execute([$user_id]);
         $purchases = $stmt->fetchAll();
 
-        // Ensure wishlist table exists then fetch wishlist items
-        $pdo->exec("CREATE TABLE IF NOT EXISTS wishlist (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          buyer_id INT NOT NULL,
-          product_id INT NOT NULL,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE KEY uq_buyer_product (buyer_id, product_id),
-          FOREIGN KEY (buyer_id) REFERENCES users(id) ON DELETE CASCADE,
-          FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
-
-        $wq = $pdo->prepare("
-            SELECT w.id as wid, p.*, u.name AS seller_name
-            FROM wishlist w
-            JOIN products p ON w.product_id = p.id
-            JOIN users u ON p.seller_id = u.id
-            WHERE w.buyer_id = ?
-            ORDER BY w.created_at DESC
-        ");
-        $wq->execute([$user_id]);
-        $wishlist = $wq->fetchAll();
+        // Wishlist removed: no wishlist data fetched
         ?>
 
         <!-- Buyer Stats -->
@@ -152,8 +134,7 @@ include 'includes/header.php';
                                             <th>Product</th>
                                             <th>Seller</th>
                                             <th>Amount</th>
-                                            <th>Status</th>
-                                            <th>Delivery</th>
+                                            <th>Delivery Status</th>
                                             <th>Date</th>
                                             <th>Action</th>
                                         </tr>
@@ -184,15 +165,6 @@ include 'includes/header.php';
                                                 <td><?php echo formatPrice($purchase['amount']); ?></td>
                                                 <td>
                                                     <span class="badge bg-<?php 
-                                                        echo $purchase['status'] === 'pending' ? 'warning' : 
-                                                            ($purchase['status'] === 'approved' ? 'success' : 
-                                                            ($purchase['status'] === 'released' ? 'info' : 'danger')); 
-                                                    ?>">
-                                                        <?php echo ucfirst($purchase['status']); ?>
-                                                    </span>
-                                                </td>
-                                                <td>
-                                                    <span class="badge bg-<?php 
                                                         echo $purchase['delivery_status'] === 'pending' ? 'warning' : 
                                                             ($purchase['delivery_status'] === 'confirmed' ? 'success' : 'danger'); 
                                                     ?>">
@@ -200,14 +172,79 @@ include 'includes/header.php';
                                                     </span>
                                                 </td>
                                                 <td><?php echo date('M j, Y', strtotime($purchase['created_at'])); ?></td>
-                                                <td>
-                                                    <?php if ($purchase['delivery_status'] === 'pending' && $purchase['status'] === 'approved'): ?>
-                                                        <a href="confirm_delivery.php?id=<?php echo $purchase['id']; ?>" 
-                                                           class="btn btn-sm btn-success">
-                                                            <i class="fas fa-check"></i> Confirm
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <span class="text-muted">-</span>
+                                                <td class="text-center">
+                                                    <?php if ($purchase['status'] === 'pending' && $purchase['delivery_status'] === 'pending'): ?>
+                                                        <div class="action-buttons">
+                                                            <button type="button" 
+                                                                    class="btn btn-success btn-sm btn-action confirm-order" 
+                                                                    data-id="<?php echo $purchase['id']; ?>"
+                                                                    data-bs-toggle="tooltip" 
+                                                                    data-bs-placement="top" 
+                                                                    title="Approve and proceed with the order">
+                                                                <i class="fas fa-check-circle me-1"></i> Approve Order
+                                                            </button>
+                                                            <button type="button" 
+                                                                    class="btn btn-outline-danger btn-sm btn-action reject-order mt-2" 
+                                                                    data-id="<?php echo $purchase['id']; ?>"
+                                                                    data-bs-toggle="tooltip" 
+                                                                    data-bs-placement="top" 
+                                                                    title="Cancel this order">
+                                                                <i class="fas fa-times-circle me-1"></i> Cancel Order
+                                                            </button>
+                                                        </div>
+                                                    
+                                                    <?php elseif ($purchase['delivery_status'] === 'shipped' && !$purchase['buyer_confirmed']): ?>
+                                                        <div class="delivery-confirmation">
+                                                            <div class="delivery-status mb-3 text-center">
+                                                                <i class="fas fa-shipping-fast fa-2x text-primary mb-2"></i>
+                                                                <p class="small mb-2">Your order is on the way!</p>
+                                                                <div class="progress mb-3" style="height: 6px;">
+                                                                    <div class="progress-bar bg-primary" role="progressbar" style="width: 75%" 
+                                                                         aria-valuenow="75" aria-valuemin="0" aria-valuemax="100"></div>
+                                                                </div>
+                                                            </div>
+                                                            <button type="button" 
+                                                                    class="btn btn-primary w-100 confirm-payment" 
+                                                                    data-id="<?php echo $purchase['id']; ?>"
+                                                                    data-bs-toggle="tooltip" 
+                                                                    data-bs-placement="top" 
+                                                                    title="Click to confirm you've received the order">
+                                                                <i class="fas fa-check-circle me-1"></i> I've Received My Order
+                                                            </button>
+                                                            <div class="text-center mt-2 small text-muted">
+                                                                Click only after you've received and inspected your item
+                                                            </div>
+                                                            <button type="button" 
+                                                                    class="btn btn-outline-danger btn-sm w-100 mt-3 report-issue"
+                                                                    data-id="<?php echo $purchase['id']; ?>">
+                                                                <i class="fas fa-exclamation-triangle me-1"></i> Report an Issue
+                                                            </button>
+                                                        </div>
+                                                    
+                                                    <?php elseif ($purchase['buyer_confirmed']): ?>
+                                                        <div class="order-status-confirmed">
+                                                            <div class="text-center text-success mb-2">
+                                                                <i class="fas fa-check-circle fa-2x"></i>
+                                                                <div class="mt-1 small">Order Completed</div>
+                                                            </div>
+                                                            <div class="text-center small text-muted">
+                                                                <?php 
+                                                                    $confirmedDate = new DateTime($purchase['buyer_confirmed_at']);
+                                                                    echo 'Confirmed on ' . $confirmedDate->format('M j, Y');
+                                                                ?>
+                                                            </div>
+                                                        </div>
+                                                    
+                                                    <?php elseif ($purchase['status'] === 'approved' && $purchase['delivery_status'] === 'pending'): ?>
+                                                        <div class="order-status-pending">
+                                                            <div class="text-center text-primary mb-1">
+                                                                <i class="fas fa-box-open fa-2x"></i>
+                                                            </div>
+                                                            <div class="text-center small">
+                                                                <div class="fw-bold text-primary">Order Confirmed</div>
+                                                                <div class="text-muted">Seller is preparing your item</div>
+                                                            </div>
+                                                        </div>
                                                     <?php endif; ?>
                                                 </td>
                                             </tr>
@@ -227,9 +264,7 @@ include 'includes/header.php';
         // Get seller statistics
         $stmt = $pdo->prepare("
             SELECT 
-                COUNT(*) as total_products,
-                SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_products,
-                SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending_products
+                COUNT(*) as total_products
             FROM products 
             WHERE seller_id = ?
         ");
@@ -340,7 +375,6 @@ include 'includes/header.php';
                           <th>Product</th>
                           <th>Price</th>
                           <th>Category</th>
-                          <th>Status</th>
                           <th>Created</th>
                           <th>Actions</th>
                         </tr>
@@ -365,9 +399,6 @@ include 'includes/header.php';
                             </td>
                             <td><?php echo formatPrice($product['price']); ?></td>
                             <td><?php echo htmlspecialchars($product['category'] ?? 'N/A'); ?></td>
-                            <td>
-                              <span class="badge bg-<?php echo $product['status'] === 'pending' ? 'warning' : ($product['status'] === 'approved' ? 'success' : 'danger'); ?>"><?php echo ucfirst($product['status']); ?></span>
-                            </td>
                             <td><?php echo date('M j, Y', strtotime($product['created_at'])); ?></td>
                             <td>
                               <div class="btn-group btn-group-sm">
@@ -399,17 +430,11 @@ include 'includes/header.php';
                   </div>
                   <div class="col-6">
                     <div>
-                      <div class="text-muted">Approved</div>
-                      <div class="fs-5 fw-bold"><?php echo $seller_stats['approved_products']; ?></div>
-                    </div>
-                  </div>
-                  <div class="col-6">
-                    <div>
                       <div class="text-muted">Sales</div>
                       <div class="fs-5 fw-bold"><?php echo $sales_stats['total_sales']; ?></div>
                     </div>
                   </div>
-                  <div class="col-6">
+                  <div class="col-12">
                     <div>
                       <div class="text-muted">Released</div>
                       <div class="fw-bold"><?php echo formatPrice($sales_stats['released_earnings'] ?? 0); ?></div>
@@ -425,7 +450,6 @@ include 'includes/header.php';
                 <div class="d-grid gap-2">
                   <a href="add_product.php" class="btn btn-primary"><i class="fas fa-plus"></i> Add New Product</a>
                   <button class="btn btn-secondary" disabled><i class="fas fa-wallet"></i> Pending Earnings: <?php echo formatPrice($sales_stats['pending_earnings'] ?? 0); ?></button>
-                  <button class="btn btn-ghost" disabled><i class="fas fa-clock"></i> Pending Approval: <?php echo (int)$seller_stats['pending_products']; ?></button>
                 </div>
               </div>
             </div>

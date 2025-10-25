@@ -6,15 +6,16 @@ $page_title = 'Add Product';
 $error = '';
 $success = '';
 
-// Get categories
-$stmt = $pdo->query("SELECT name FROM categories ORDER BY name");
-$categories = $stmt->fetchAll(PDO::FETCH_COLUMN);
+// Get categories (id + name)
+$stmt = $pdo->query("SELECT id, name FROM categories ORDER BY name");
+$categories = $stmt->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $title = sanitizeInput($_POST['title']);
     $description = sanitizeInput($_POST['description']);
     $price = floatval($_POST['price']);
-    $category = sanitizeInput($_POST['category']);
+    $category_id = (int)($_POST['category_id'] ?? 0);
+    $category_name = null;
     $condition_grade = sanitizeInput($_POST['condition_grade'] ?? '');
     $condition_notes = trim($_POST['condition_notes'] ?? '');
     
@@ -30,6 +31,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (!in_array($condition_grade, ['New','Like New','Excellent','Good','Fair','Poor'])) {
         $error = 'Please select a valid product condition.';
     } else {
+        // Resolve category name from category_id if provided
+        if ($category_id > 0) {
+            try {
+                $st = $pdo->prepare("SELECT name FROM categories WHERE id=?");
+                $st->execute([$category_id]);
+                $category_name = $st->fetchColumn() ?: null;
+            } catch (Throwable $e) { $category_name = null; }
+        }
         $image_name = null;
         $defect_photos = [];
         
@@ -87,19 +96,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Finalize insert if no errors
         if (empty($error)) {
             try {
-                $stmt = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, category, image, status, condition_grade, condition_notes, defect_photos) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)");
+                $stmt = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, category, category_id, image, status, condition_grade, condition_notes, defect_photos) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?)");
                 $stmt->execute([
                     $_SESSION['user_id'],
                     $title,
                     $description,
                     $price,
-                    $category,
+                    $category_name,
+                    ($category_id ?: null),
                     $image_name,
                     $condition_grade,
                     $condition_notes ?: null,
                     empty($defect_photos) ? null : implode(',', $defect_photos)
                 ]);
-                $success = 'Product added successfully! It will be visible after admin approval.';
+                $success = 'Product added successfully! Your product is now live.';
                 $_POST = [];
             } catch (PDOException $e) {
                 $error = 'Failed to add product. Please try again.';
@@ -162,13 +172,13 @@ include 'includes/header.php';
                             </div>
                             
                             <div class="col-md-6 mb-3">
-                                <label for="category" class="form-label">Category</label>
-                                <select class="form-select" id="category" name="category">
-                                    <option value="">Select category (optional)</option>
-                                    <?php foreach ($categories as $cat): ?>
-                                        <option value="<?php echo htmlspecialchars($cat); ?>" 
-                                                <?php echo ($_POST['category'] ?? '') === $cat ? 'selected' : ''; ?>>
-                                            <?php echo htmlspecialchars($cat); ?>
+                                <label for="category_id" class="form-label">Category</label>
+                                <select class="form-select" id="category_id" name="category_id">
+                                    <option value="0">Select category (optional)</option>
+                                    <?php $selCatId = (int)($_POST['category_id'] ?? 0); foreach ($categories as $cat): ?>
+                                        <option value="<?php echo (int)$cat['id']; ?>" 
+                                                <?php echo $selCatId === (int)$cat['id'] ? 'selected' : ''; ?>>
+                                            <?php echo htmlspecialchars($cat['name']); ?>
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
@@ -215,11 +225,7 @@ include 'includes/header.php';
                             </div>
                         </div>
                         
-                        <div class="alert alert-info">
-                            <i class="fas fa-info-circle"></i>
-                            <strong>Note:</strong> Your product will be reviewed by our admin team before it becomes visible to buyers. 
-                            This usually takes 24-48 hours.
-                        </div>
+                        
                         
                         <div class="d-flex justify-content-between">
                             <a href="dashboard.php" class="btn btn-secondary">

@@ -60,6 +60,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ins->execute([$name]);
             return $name;
         };
+        $getCategoryId = function(PDO $pdo, string $name): ?int {
+            $st = $pdo->prepare('SELECT id FROM categories WHERE name = ?');
+            $st->execute([$name]);
+            $id = $st->fetchColumn();
+            return $id ? (int)$id : null;
+        };
         $guessCategory = function(string $title): ?string {
             $t = strtolower($title);
             $map = [
@@ -87,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $items  = ['Headphones','Smartwatch','Backpack','Coffee Maker','LED Monitor','Wireless Mouse','Keyboard','Running Shoes','Bluetooth Speaker','DSLR Lens','Air Purifier','Gaming Chair','Portable SSD','Action Camera','E-book Reader'];
         $adjs   = ['Pro','Max','Lite','Ultra','Plus','Mini','X','S','Prime','Edge'];
 
-        $insert = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, image, category, status, condition_grade, condition_notes, defect_photos) VALUES (?,?,?,?,?,?,?,?,?,?)");
+        $insert = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, image, category, category_id, status, condition_grade, condition_notes, defect_photos) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
 
         // Seed images pool (place sample images in assets/img/seed/)
         $seedDir = __DIR__ . '/assets/img/seed';
@@ -127,6 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $cat = $cats[array_rand($cats)];
                 }
             }
+            $catId = $getCategoryId($pdo, $cat);
             $price = rand(900, 95000) + (rand(0,99)/100);
             $desc  = "Pre-owned $title. Fully functional. Minor cosmetic wear consistent with age.";
 
@@ -163,7 +170,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $st = $status === 'mixed' ? (rand(0, 100) < 70 ? 'approved' : (rand(0,1) ? 'pending' : 'rejected')) : $status;
 
-            $insert->execute([$sellerId, $title, $desc, $price, $img, $cat, $st, $cond, $notes, empty($defect) ? null : implode(',', $defect)]);
+            $insert->execute([$sellerId, $title, $desc, $price, $img, $cat, $catId, $st, $cond, $notes, empty($defect) ? null : implode(',', $defect)]);
         }
 
         $pdo->commit();

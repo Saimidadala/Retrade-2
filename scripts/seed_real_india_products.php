@@ -101,6 +101,13 @@ $ensureCategory = function(PDO $pdo, string $name): string {
   $ins->execute([$name]);
   return $name;
 };
+// Fetch category id by name
+$getCategoryId = function(PDO $pdo, string $name): ?int {
+  $st = $pdo->prepare('SELECT id FROM categories WHERE name = ?');
+  $st->execute([$name]);
+  $id = $st->fetchColumn();
+  return $id ? (int)$id : null;
+};
 
 // Pick or create a seller (prefer an existing real seller if available)
 function getAnySellerId(PDO $pdo): int {
@@ -157,7 +164,7 @@ echo "Seeding $count real products...\n";
 $pdo->beginTransaction();
 try {
   $sellerId = getAnySellerId($pdo);
-  $ins = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, image, category, status, condition_grade, condition_notes, defect_photos) VALUES (?,?,?,?,?,?,?,?,?,?)");
+  $ins = $pdo->prepare("INSERT INTO products (seller_id, title, description, price, image, category, category_id, status, condition_grade, condition_notes, defect_photos) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
 
   for ($i=0; $i<$count; $i++) {
     $pick = $pool[array_rand($pool)];
@@ -168,8 +175,9 @@ try {
     foreach ($seedToCategory as $needle => $mapped) {
       if (strpos($pickLower, $needle) !== false) { $cat = $mapped; break; }
     }
-    // ensure category exists
+    // ensure category exists and get id
     $finalCat = $ensureCategory($pdo, $cat);
+    $finalCatId = $getCategoryId($pdo, $finalCat);
 
     // build a realistic title from catalog
     $brandModel = $catalog[$finalCat][array_rand($catalog[$finalCat])];
@@ -202,7 +210,7 @@ try {
 
     $st = $status === 'mixed' ? (rand(0, 100) < 75 ? 'approved' : (rand(0,1) ? 'pending' : 'rejected')) : $status;
 
-    $ins->execute([$sellerId, $title, $desc, $price, $destName, $finalCat, $st, $cond, $notes, $defList]);
+    $ins->execute([$sellerId, $title, $desc, $price, $destName, $finalCat, $finalCatId, $st, $cond, $notes, $defList]);
   }
 
   $pdo->commit();

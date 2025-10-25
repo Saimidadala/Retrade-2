@@ -44,5 +44,6 @@
     <script src="assets/js/script.js"></script>
     <script src="assets/js/admin.js"></script>
     <script src="assets/js/chat.js"></script>
+    <script src="assets/js/order-actions.js"></script>
 </body>
 </html>

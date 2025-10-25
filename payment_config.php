@@ -24,3 +24,8 @@ if (!defined('RAZORPAY_WEBHOOK_SECRET')) {
 if (!defined('RAZORPAY_CURRENCY')) {
     define('RAZORPAY_CURRENCY', 'INR');
 }
+
+// Platform commission rate (10%)
+if (!defined('PLATFORM_COMMISSION_RATE')) {
+    define('PLATFORM_COMMISSION_RATE', 0.10);
+}

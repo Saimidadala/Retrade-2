@@ -42,7 +42,6 @@ if (!isset($pdo)) {
                             <ul class="dropdown-menu">
                                 <li><a class="dropdown-item" href="admin_panel.php">Dashboard</a></li>
                                 <li><a class="dropdown-item" href="manage_users.php">Manage Users</a></li>
-                                <li><a class="dropdown-item" href="approve_product.php">Approve Products</a></li>
                                 <li><a class="dropdown-item" href="manage_payments.php">Manage Payments</a></li>
                             </ul>
                         </li>
